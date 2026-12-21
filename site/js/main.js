@@ -264,7 +264,7 @@ function scriptBlock(c) {
   const undoN = (UNDO.get(c.id) || []).length;
   const undoBtn = undoN ? `<button class="btn sm" data-act="script-undo" title="Volta o texto para como estava antes da última alteração">${IC.back}Desfazer</button>` : '';
   if (S.editScript === c.id) {
-    return `<div class="stack" style="gap:8px;border:1.5px solid var(--focus);border-radius:8px;padding:10px">
+    return `<div class="stack script-edit" data-script="${c.id}" style="gap:8px;border:1.5px solid var(--focus);border-radius:8px;padding:10px">
       <div class="field"><label for="se-img-${c.id}">IMAGEM</label><textarea class="inp" id="se-img-${c.id}" data-se="imagem" data-i="-1" rows="4">${esc(c.imagemTxt || '')}</textarea></div>
       <div class="field"><label for="se-txt-${c.id}">TEXTO</label><textarea class="inp" id="se-txt-${c.id}" data-se="texto" data-i="-1" rows="6">${esc(c.textoTxt || '')}</textarea></div>
       ${(c.complementos || []).map((x, i) => `<div class="muted" style="font-size:11.5px;letter-spacing:.08em;border-top:1px dashed var(--line);padding-top:8px">CONTINUAÇÃO ${i + 1} DA CENA</div>
@@ -272,9 +272,33 @@ function scriptBlock(c) {
       <div class="field"><label for="se-txt-${c.id}-${i}">TEXTO</label><textarea class="inp" id="se-txt-${c.id}-${i}" data-se="texto" data-i="${i}" rows="4">${esc(x.textoTxt || '')}</textarea></div>`).join('')}
       <div class="row"><span class="muted" style="font-size:12.5px">As alterações são salvas automaticamente.</span><span class="spacer"></span>${undoBtn}${c.original ? `<button class="btn sm ghost" data-act="script-restore">Voltar ao original da agência</button>` : ''}<button class="btn sm primary" data-act="script-done">Concluir</button></div></div>`;
   }
-  const cmp = (c.complementos || []).map(x => `<div class="cmp"><div class="img">${cleanHtml(x.imagem) || '<span class="muted">—</span>'}</div><div>${cleanHtml(x.texto) || '<span class="muted">—</span>'}</div></div>`).join('');
-  return `${undoN ? `<div class="row" style="justify-content:flex-end">${undoBtn}</div>` : ''}<div class="script"><div class="img"><div class="hd row" style="gap:6px">IMAGEM<span class="spacer"></span><button class="iconbtn" data-act="script-edit" aria-label="Editar texto do roteiro" title="Editar texto do roteiro">${IC.edit}</button></div>${cleanHtml(c.imagem) || '<span class="muted">—</span>'}</div><div><div class="hd">TEXTO${c.original ? ' <span class="badge pend">alterado no set</span>' : ''}</div>${cleanHtml(c.texto) || '<span class="muted">—</span>'}</div>${cmp}</div>`;
+  const cmp = (c.complementos || []).map((x, i) => `<div class="cmp"><div class="img editable" data-act="script-open" data-f="imagem" data-i="${i}">${cleanHtml(x.imagem) || '<span class="muted">—</span>'}</div><div class="editable" data-act="script-open" data-f="texto" data-i="${i}">${cleanHtml(x.texto) || '<span class="muted">—</span>'}</div></div>`).join('');
+  return `<div data-script="${c.id}">${undoN ? `<div class="row" style="justify-content:flex-end;margin-bottom:6px">${undoBtn}</div>` : ''}<div class="script"><div class="img editable" data-act="script-open" data-f="imagem" data-i="-1" title="Toque para editar"><div class="hd row" style="gap:6px">IMAGEM<span class="spacer"></span><button class="iconbtn" data-act="script-edit" aria-label="Editar texto do roteiro" title="Editar texto do roteiro">${IC.edit}</button></div>${cleanHtml(c.imagem) || '<span class="muted">—</span>'}</div><div class="editable" data-act="script-open" data-f="texto" data-i="-1" title="Toque para editar"><div class="hd">TEXTO${c.original ? ' <span class="badge pend">alterado no set</span>' : ''}</div>${cleanHtml(c.texto) || '<span class="muted">—</span>'}</div>${cmp}</div></div>`;
 }
+/* ---------- script text: open by tapping, close by tapping elsewhere ---------- */
+function refreshScript(cId) {
+  const el = document.querySelector(`[data-script="${cId}"]`); if (!el) return false;
+  const host = el.closest('[data-c]'); const p = P(); const c = p && findUnit(p, { v: host?.dataset.v, c: cId }); if (!c) return false;
+  el.outerHTML = scriptBlock(c); return true;
+}
+function closeScriptEditor(fullRender) {
+  const id = S.editScript; if (!id) return; S.editScript = null;
+  if (fullRender || !refreshScript(id)) render();
+}
+function openScriptEditor(t, field, idx) {
+  if (S.editScript && S.editScript !== t.c) closeScriptEditor(false);
+  S.editScript = t.c;
+  if (!refreshScript(t.c)) render();
+  setTimeout(() => { const ta = document.querySelector(`[data-script="${t.c}"] textarea[data-se="${field || 'texto'}"][data-i="${idx ?? -1}"]`) || document.querySelector(`[data-script="${t.c}"] textarea`); if (ta) { ta.focus(); autoGrow(ta); const n = ta.value.length; try { ta.setSelectionRange(n, n); } catch {} } }, 30);
+}
+// a tap anywhere outside the open editor works like "Concluir"
+document.addEventListener('click', e => {
+  if (!S.editScript) return;
+  if (e.target.closest(`[data-script="${S.editScript}"]`) || e.target.closest('#sheetRoot')) return;
+  if (e.target.closest('[data-act="script-open"], [data-act="script-edit"]')) return; // opening another scene handles it
+  const field = e.target.closest('input, textarea, select');
+  closeScriptEditor(!field && !e.target.closest('[data-act]'));
+}, true);
 /* ---------- script text: autosave + undo ---------- */
 // scene id -> snapshots taken before each round of changes; kept on this device so a reload does not lose them
 const UNDO = (() => { try { return new Map(JSON.parse(localStorage.getItem('rds-undo') || '[]')); } catch { return new Map(); } })();
@@ -981,8 +1005,9 @@ document.addEventListener('click', async e => {
     case 'ed-del': { const t = tFromEl(b); const u = findUnit(p, t); const id = b.closest('[data-ed]').dataset.ed; const e2 = u.edNotes.find(x => x.id === id); if (e2 && e2.texto.trim()) { S.confirm = 'ed-' + id; render(); break; } u.edNotes = u.edNotes.filter(x => x.id !== id); save(p); render(); break; }
     case 'ed-del-yes': { const t = tFromEl(b); const u = findUnit(p, t); const id = b.closest('[data-ed]').dataset.ed; u.edNotes = u.edNotes.filter(x => x.id !== id); S.confirm = null; save(p); render(); break; }
     case 'prep-all-ok': applyPrepAll(); break;
-    case 'script-edit': { S.editScript = tFromEl(b).c; render(); setTimeout(() => $(`#se-txt-${S.editScript}`)?.focus(), 50); break; }
-    case 'script-done': S.editScript = null; render(); toast('Texto salvo.'); break;
+    case 'script-edit': openScriptEditor(tFromEl(b), 'texto', -1); break;
+    case 'script-open': { if (window.getSelection && String(window.getSelection()).length > 2) break; openScriptEditor(tFromEl(b), b.dataset.f, +b.dataset.i); break; }
+    case 'script-done': closeScriptEditor(true); toast('Texto salvo.'); break;
     case 'script-undo': {
       const t = tFromEl(b); const c = findUnit(p, { v: t.v, c: t.c }); const st = UNDO.get(c.id) || [];
       const snap = st.pop(); if (!snap) break; if (!st.length) UNDO.delete(c.id); keepUndo();

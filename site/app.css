@@ -333,3 +333,5 @@ details.fold.panel>summary{padding:2px 0}
 .subscript textarea{min-height:56px}
 .scr{white-space:pre-wrap;font-size:13px;margin-bottom:6px;color:var(--ink)}
 .scr .lbl{display:block;font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);white-space:normal}
+.script .editable{cursor:text}
+.script .editable:hover{background:color-mix(in srgb, var(--focus) 6%, transparent)}
