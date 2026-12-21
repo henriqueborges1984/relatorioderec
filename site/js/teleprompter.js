@@ -2,7 +2,7 @@
 import { esc } from './util.js';
 
 const KEY = 'rds-tp';
-const DEF = { speed: 3, size: 64, width: 82, mirrorH: true, mirrorV: false, labels: true, line: true, countdown: true, hideParen: false, align: 'left', upper: false };
+const DEF = { rot: 0, second: true, speed: 3, size: 64, width: 82, mirrorH: true, mirrorV: false, labels: true, line: true, countdown: true, hideParen: false, align: 'left', upper: false };
 const load = () => { try { return { ...DEF, ...JSON.parse(localStorage.getItem(KEY) || '{}') }; } catch { return { ...DEF }; } };
 const keep = o => { try { localStorage.setItem(KEY, JSON.stringify(o)); } catch {} };
 
@@ -20,7 +20,7 @@ const ICON = {
 const CSS = `
 .tp{position:fixed;inset:0;z-index:9999;background:#000;color:#fff;overflow:hidden;font-family:var(--f-body,system-ui,sans-serif);user-select:none;-webkit-user-select:none;touch-action:none}
 .tp svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.tp-stage{position:absolute;inset:0;overflow:hidden}
+.tp-stage{position:absolute;left:50%;top:50%;overflow:hidden}
 .tp-flip{position:absolute;inset:0}
 .tp-text{position:absolute;left:0;right:0;top:0;margin:0 auto;will-change:transform;line-height:1.38;font-weight:500;letter-spacing:.005em;white-space:pre-wrap;overflow-wrap:break-word}
 .tp-blk{margin:0 0 1.1em}
@@ -64,7 +64,7 @@ function cleanText(t, o) {
 /**
  * blocks: [{ label, text }]; opts: { title, start }
  */
-export function openPrompter(blocks, { title = '', start = 0 } = {}) {
+export function openPrompter(blocks, { title = '', start = 0, onState = null, onClose = null, external = false } = {}) {
   if (!document.getElementById('tp-css')) { const st = document.createElement('style'); st.id = 'tp-css'; st.textContent = CSS; document.head.appendChild(st); }
   const o = load();
   const root = document.createElement('div'); root.className = 'tp'; root.setAttribute('role', 'dialog'); root.setAttribute('aria-label', 'Teleprompter');
@@ -78,6 +78,7 @@ export function openPrompter(blocks, { title = '', start = 0 } = {}) {
       <span class="grp"><small>Velocidade</small><button data-k="slow" aria-label="Mais devagar">−</button><b class="v-speed"></b><button data-k="fast" aria-label="Mais rápido">+</button></span>
       <span class="grp"><small>Fonte</small><button data-k="small" aria-label="Fonte menor">A−</button><b class="v-size"></b><button data-k="large" aria-label="Fonte maior">A+</button></span>
       <button data-k="mirrorH" title="Espelhar na horizontal (para o vidro do teleprompter)">Espelhar ⇋</button>
+      <button data-k="rotate" title="Girar a tela 90° (TV na vertical ou de lado)">Girar ⟳<b class="v-rot" style="font-weight:500;font-size:12px;color:#bbb"></b></button>
       <button data-k="opts" aria-label="Mais opções" title="Mais opções">${ICON.gear}</button>
     </div>`;
   document.body.appendChild(root);
@@ -95,7 +96,13 @@ export function openPrompter(blocks, { title = '', start = 0 } = {}) {
     layout();
   };
   const lineY = () => stage.clientHeight * 0.3; // reading line at 30% from the top
+  const fitStage = () => {
+    const W = root.clientWidth, H = root.clientHeight, side = o.rot % 180 !== 0;
+    stage.style.width = (side ? H : W) + 'px'; stage.style.height = (side ? W : H) + 'px';
+    stage.style.transform = `translate(-50%,-50%) rotate(${o.rot}deg)`;
+  };
   const layout = () => {
+    fitStage();
     text.style.fontSize = Math.round(o.size * Math.min(1, Math.max(0.45, stage.clientWidth / 1280))) + 'px';
     text.style.width = o.width + '%'; text.style.textAlign = o.align;
     text.style.paddingTop = lineY() + 'px'; text.style.paddingBottom = stage.clientHeight + 'px';
@@ -105,7 +112,7 @@ export function openPrompter(blocks, { title = '', start = 0 } = {}) {
     line.style.top = ly + 'px'; line.style.display = o.line ? '' : 'none';
     shade.style.cssText = o.line ? (o.mirrorV ? `top:${ly + 1}px;bottom:0;background:rgba(0,0,0,.45)` : `top:0;height:${ly - 1}px;background:rgba(0,0,0,.45)`) : 'display:none';
     $('.v-speed').textContent = o.speed.toFixed(1).replace('.', ',');
-    $('.v-size').textContent = o.size;
+    $('.v-size').textContent = o.size; $('.v-rot').textContent = o.rot ? ` ${o.rot}°` : ''; $('[data-k="rotate"]').classList.toggle('on', !!o.rot);
     $('[data-k="mirrorH"]').classList.toggle('on', o.mirrorH);
     clamp(); paint();
   };
@@ -115,7 +122,11 @@ export function openPrompter(blocks, { title = '', start = 0 } = {}) {
     text.style.transform = `translateY(${-y}px)`;
     let cur = 0; for (let i = 0; i < blkEls.length; i++) if (blkTop(blkEls[i]) <= y + lineY() + 4) cur = i;
     if (blkEls.length && jump.value !== String(cur)) jump.value = String(cur);
+    emit();
   };
+  let emitT = 0;
+  const emit = () => { if (!onState || emitT) return; emitT = setTimeout(() => { emitT = 0; onState(state()); }, 120); };
+  const state = () => ({ cur: curBlock(), n: blkEls.length, labels: blocks.filter(b => cleanText(b.text, o)).map(b => b.label), playing, speed: o.speed, size: o.size, mirrorH: o.mirrorH, pct: maxY() ? y / maxY() : 0, rot: o.rot, full: !!document.fullscreenElement });
   const pxPerSec = () => o.speed * parseFloat(text.style.fontSize) * 0.24; // speed 3 ≈ normal speech (~150 words/min)
   const tick = ts => {
     if (!playing) return;
@@ -136,12 +147,12 @@ export function openPrompter(blocks, { title = '', start = 0 } = {}) {
     cancelAnimationFrame(raf); if (on) { if (y >= maxY()) y = 0; last = 0; raf = requestAnimationFrame(tick); }
     poke();
   };
-  const updPlay = () => { const b = $('[data-k="play"]'); b.innerHTML = playing ? ICON.pause : ICON.play; b.setAttribute('aria-label', playing ? 'Pausar' : 'Iniciar'); };
+  const updPlay = () => { emit(); const b = $('[data-k="play"]'); b.innerHTML = playing ? ICON.pause : ICON.play; b.setAttribute('aria-label', playing ? 'Pausar' : 'Iniciar'); };
   const poke = () => { root.classList.remove('idle'); clearTimeout(idleT); if (playing) idleT = setTimeout(() => !panel && root.classList.add('idle'), 2500); };
   const blkTop = el => { const l = el.querySelector('.tp-lbl'); return el.offsetTop + (l ? l.offsetHeight + parseFloat(getComputedStyle(l).marginBottom) : 0) - parseFloat(text.style.fontSize) * 0.15; };
   const goBlock = i => { const el = blkEls[Math.max(0, Math.min(blkEls.length - 1, i))]; if (!el) return; y = blkTop(el) - lineY(); clamp(); paint(); };
   const curBlock = () => +jump.value || 0;
-  const set = (k, v) => { o[k] = v; keep(o); layout(); };
+  const set = (k, v) => { o[k] = v; keep(o); layout(); emit(); };
   const setRebuild = (k, v) => { const i = curBlock(); o[k] = v; keep(o); build(); goBlock(i); };
 
   const togglePanel = () => {
@@ -149,10 +160,10 @@ export function openPrompter(blocks, { title = '', start = 0 } = {}) {
     panel = document.createElement('div'); panel.className = 'tp-panel';
     const ck = (k, l) => `<label><input type="checkbox" data-o="${k}" ${o[k] ? 'checked' : ''}>${l}</label>`;
     panel.innerHTML = `<div class="h">Espelho</div>${ck('mirrorH', 'Espelhar na horizontal')}${ck('mirrorV', 'Inverter na vertical')}
-      <div class="h">Leitura</div>${ck('line', 'Linha de leitura')}${ck('labels', 'Mostrar número das cenas')}${ck('countdown', 'Contagem 3-2-1 ao iniciar')}${ck('hideParen', 'Ocultar indicações entre ( ) e [ ]')}${ck('upper', 'Tudo em maiúsculas')}
+      <div class="h">Monitor</div>${ck('second', 'Abrir no segundo monitor, quando conectado')}<div class="h">Leitura</div>${ck('line', 'Linha de leitura')}${ck('labels', 'Mostrar número das cenas')}${ck('countdown', 'Contagem 3-2-1 ao iniciar')}${ck('hideParen', 'Ocultar indicações entre ( ) e [ ]')}${ck('upper', 'Tudo em maiúsculas')}
       <label>Alinhar <button data-al="left" class="${o.align === 'left' ? 'on' : ''}">Esquerda</button><button data-al="center" class="${o.align === 'center' ? 'on' : ''}">Centro</button></label>
       <label>Margens <input type="range" min="50" max="100" step="2" value="${o.width}" data-o="width"></label>
-      <div class="tp-help">Teclado ou controle Bluetooth: Espaço inicia/pausa · ↑ ↓ velocidade · ← → ou PageUp/PageDown troca de cena · + − fonte · M espelha · Esc fecha. Arraste a tela para ajustar a posição.</div>`;
+      <div class="tp-help">Teclado ou controle Bluetooth: Espaço inicia/pausa · ↑ ↓ velocidade · ← → ou PageUp/PageDown troca de cena · + − fonte · M espelha · R gira · Esc fecha. Arraste a tela para ajustar a posição.</div>`;
     root.appendChild(panel);
     panel.addEventListener('change', e => { const k = e.target.dataset.o; if (!k) return; if (e.target.type === 'checkbox') (['labels', 'hideParen', 'upper'].includes(k) ? setRebuild : set)(k, e.target.checked); });
     panel.addEventListener('input', e => { if (e.target.dataset.o === 'width') set('width', +e.target.value); });
@@ -172,6 +183,7 @@ export function openPrompter(blocks, { title = '', start = 0 } = {}) {
       case 'large': { const i = curBlock(), fs = parseFloat(text.style.fontSize), r = blkEls[i] ? (y - blkTop(blkEls[i])) / fs : 0; set('size', Math.min(180, o.size + 6)); y = (blkEls[i] ? blkTop(blkEls[i]) : 0) + r * parseFloat(text.style.fontSize); clamp(); paint(); break; }
       case 'mirrorH': set('mirrorH', !o.mirrorH); if (panel) { panel.remove(); panel = null; togglePanel(); } break;
       case 'opts': togglePanel(); break;
+      case 'rotate': { const i = curBlock(); set('rot', (o.rot + 90) % 360); goBlock(i); break; }
       case 'full': if (document.fullscreenElement) document.exitFullscreen?.(); else root.requestFullscreen?.().catch(() => {}); break;
     }
   };
@@ -180,8 +192,8 @@ export function openPrompter(blocks, { title = '', start = 0 } = {}) {
 
   // drag to scroll (works while playing too); a tap without drag toggles play
   let drag = null;
-  stage.addEventListener('pointerdown', e => { if (panel) { panel.remove(); panel = null; return; } drag = { y0: e.clientY, start: y, moved: false }; stage.setPointerCapture(e.pointerId); poke(); });
-  stage.addEventListener('pointermove', e => { if (!drag) return; const d = e.clientY - drag.y0; if (Math.abs(d) > 6) drag.moved = true; if (drag.moved) { y = drag.start - d * (o.mirrorV ? -1 : 1); clamp(); paint(); } });
+  stage.addEventListener('pointerdown', e => { if (external && !document.fullscreenElement && root.requestFullscreen) { root.requestFullscreen().catch(() => {}); return; } if (panel) { panel.remove(); panel = null; return; } drag = { x0: e.clientX, y0: e.clientY, start: y, moved: false }; stage.setPointerCapture(e.pointerId); poke(); });
+  stage.addEventListener('pointermove', e => { if (!drag) return; const dx = e.clientX - drag.x0, dy = e.clientY - drag.y0; const d = [dy, -dx, -dy, dx][o.rot / 90]; if (Math.abs(d) > 6) drag.moved = true; if (drag.moved) { y = drag.start - d * (o.mirrorV ? -1 : 1); clamp(); paint(); } });
   stage.addEventListener('pointerup', () => { if (drag && !drag.moved) setPlay(!playing); drag = null; });
   stage.addEventListener('wheel', e => { e.preventDefault(); y += e.deltaY * (o.mirrorV ? -1 : 1); clamp(); paint(); poke(); }, { passive: false });
   root.addEventListener('pointermove', poke);
@@ -193,7 +205,7 @@ export function openPrompter(blocks, { title = '', start = 0 } = {}) {
     else if (k === 'ArrowUp') act('fast'); else if (k === 'ArrowDown') act('slow');
     else if (k === 'ArrowRight' || k === 'PageDown') act('next'); else if (k === 'ArrowLeft' || k === 'PageUp') act('prev');
     else if (k === '+' || k === '=') act('large'); else if (k === '-' || k === '_') act('small');
-    else if (k === 'm' || k === 'M') act('mirrorH'); else if (k === 'Home') act('restart');
+    else if (k === 'm' || k === 'M') act('mirrorH'); else if (k === 'r' || k === 'R') act('rotate'); else if (k === 'Home') act('restart');
     else if (k === 'Escape') { if (panel) { panel.remove(); panel = null; } else if (!document.fullscreenElement) close(); else h = false; }
     else h = false;
     if (h) { e.preventDefault(); e.stopPropagation(); poke(); }
@@ -212,7 +224,10 @@ export function openPrompter(blocks, { title = '', start = 0 } = {}) {
     try { wake?.release(); } catch {}
     if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
     document.body.style.overflow = prevOverflow; root.remove();
+    onClose?.();
   }
+  document.addEventListener('fullscreenchange', emit);
   build(); goBlock(start); poke();
-  return { close };
+  return { close, act, jump: i => goBlock(i), state };
 }
+export const tpPrefs = load;

@@ -9,7 +9,7 @@ import * as drive from './drive.js';
 import { callSheetHtml, diariaReportHtml, projectReportHtml, callSheetPdf, diariaReportPdf, projectReportPdf, diariaText, mapsUrl, videoReportHtml, videoReportPdf, fmtFormato, downloadUrl, callSheetDocx, diariaReportDocx, projectReportDocx, videoReportDocx, repOpts } from './reports.js';
 import CONFIG from './config.js';
 import { merge3, comparable } from './merge.js';
-import { openPrompter } from './teleprompter.js';
+import { openPrompter, tpPrefs } from './teleprompter.js';
 
 /* ============================== state ============================== */
 const S = {
@@ -176,14 +176,82 @@ function prompterBlock(p, t, withCode) {
   const text = t.s ? (u.textoSub || '') : [c.textoTxt || '', ...(c.complementos || []).map(x => x.textoTxt || '')].filter(x => x.trim()).join('\n\n');
   return { t, label: `${withCode ? videoCode(p, v) + ' · ' : ''}CENA ${u.numero}`, text };
 }
-function startPrompter(p, ts, title, startT) {
+async function startPrompter(p, ts, title, startT) {
   const multi = new Set(ts.map(t => t.v)).size > 1;
   const all = ts.map(t => prompterBlock(p, t, multi)).filter(Boolean);
   const withText = all.filter(b => b.text.trim());
   if (!withText.length) return toast('Nenhuma cena com texto no bloco TEXTO.');
   const start = startT ? Math.max(0, withText.findIndex(b => sameT(b.t, startT))) : 0;
-  openPrompter(withText, { title, start });
+  const blocks = withText.map(b => ({ label: b.label, text: b.text }));
+  if (tpPrefs().second && await openOnSecondScreen(blocks, title, start)) return;
+  openPrompter(blocks, { title, start });
 }
+/* teleprompter on the second monitor: text in its own window there, this window becomes the remote */
+const TPW = { win: null, pending: null, st: null, title: '', watch: 0 };
+const tpSend = msg => { try { TPW.win?.postMessage({ rdsTp: 1, ...msg }, location.origin); } catch {} };
+async function openOnSecondScreen(blocks, title, start) {
+  if (window.screen.isExtended === false || !('getScreenDetails' in window)) return false;
+  let sd; try { sd = await window.getScreenDetails(); } catch { toast('Para abrir no segundo monitor, permita "Gerenciar janelas" para este site (ícone ao lado do endereço).'); return false; }
+  const others = sd.screens.filter(x => x !== sd.currentScreen); if (!others.length) return false;
+  const tgt = others.find(x => !x.isInternal) || others[0];
+  const feat = `popup=1,left=${tgt.availLeft},top=${tgt.availTop},width=${tgt.availWidth},height=${tgt.availHeight}`;
+  const w = window.open('tp.html', 'rds-teleprompter', feat);
+  if (!w) { toast('O navegador bloqueou a janela do teleprompter. Toque de novo em Teleprompter ou permita pop-ups deste site.'); return true; }
+  try { w.moveTo(tgt.availLeft, tgt.availTop); w.resizeTo(tgt.availWidth, tgt.availHeight); } catch {}
+  TPW.win = w; TPW.title = title; TPW.st = null; TPW.pending = { type: 'open', blocks, title, start };
+  tpSend(TPW.pending); // window already open from before: it gets the new script right away
+  showTpRemote(tgt.label || 'segundo monitor');
+  clearInterval(TPW.watch); TPW.watch = setInterval(() => { if (!TPW.win || TPW.win.closed) closeTpRemote(); }, 800);
+  return true;
+}
+window.addEventListener('message', e => {
+  if (e.origin !== location.origin || !e.data?.rdsTp || e.source !== TPW.win) return;
+  const d = e.data;
+  if (d.type === 'ready' && TPW.pending) tpSend(TPW.pending);
+  else if (d.type === 'state') { TPW.st = d.st; paintTpRemote(); }
+  else if (d.type === 'closed') setTimeout(() => { if (!TPW.win || TPW.win.closed) closeTpRemote(); }, 300);
+});
+function showTpRemote(screenName) {
+  $('#tpRemote')?.remove();
+  const el = document.createElement('div'); el.id = 'tpRemote'; el.className = 'tpr';
+  el.innerHTML = `<div class="tpr-box"><div class="row"><div><div class="eyebrow">Teleprompter no ${esc(screenName)}</div><div class="tpr-t">${esc(TPW.title)}</div></div><span class="spacer"></span><button class="btn sm" data-tp="here">Trazer para esta tela</button><button class="btn sm danger" data-tp="close">${IC.x}Fechar</button></div>
+    <div class="tpr-full" hidden>Clique uma vez na tela do monitor para ficar em tela cheia.</div>
+    <div class="tpr-scene"><span class="tpr-cur">—</span><div class="tpr-prog"><i></i></div></div>
+    <div class="tpr-ctl"><button class="btn" data-tp="restart" aria-label="Voltar ao início">⟲</button><button class="btn" data-tp="prev">◀ Cena</button><button class="btn primary tpr-play" data-tp="play">Iniciar</button><button class="btn" data-tp="next">Cena ▶</button></div>
+    <div class="tpr-ctl"><span class="tpr-grp">Velocidade <button class="btn sm" data-tp="slow">−</button><b class="tpr-speed mono"></b><button class="btn sm" data-tp="fast">+</button></span><span class="tpr-grp">Fonte <button class="btn sm" data-tp="small">A−</button><b class="tpr-size mono"></b><button class="btn sm" data-tp="large">A+</button></span><button class="btn sm tpr-mir" data-tp="mirrorH">Espelhar ⇋</button><button class="btn sm tpr-rot" data-tp="rotate">Girar ⟳</button></div>
+    <div class="tpr-list"></div>
+    <div class="muted" style="font-size:12.5px">Atalhos neste notebook: Espaço inicia/pausa · ↑ ↓ velocidade · ← → cena · + − fonte · M espelho · R gira. Pedal ou controle Bluetooth funciona nas duas janelas.</div></div>`;
+  document.body.appendChild(el);
+  el.addEventListener('click', e => {
+    const b = e.target.closest('[data-tp]'); const j = e.target.closest('[data-jump]');
+    if (j) return tpSend({ type: 'jump', i: +j.dataset.jump });
+    if (!b) return; const k = b.dataset.tp;
+    if (k === 'close') { tpSend({ type: 'close' }); setTimeout(() => { try { TPW.win?.close(); } catch {} closeTpRemote(); }, 200); }
+    else if (k === 'here') { const pd = TPW.pending, cur = TPW.st?.cur || 0; tpSend({ type: 'close' }); try { TPW.win?.close(); } catch {} closeTpRemote(); if (pd) openPrompter(pd.blocks, { title: pd.title, start: cur }); }
+    else tpSend({ type: 'act', k });
+  });
+  paintTpRemote();
+}
+function paintTpRemote() {
+  const el = $('#tpRemote'); if (!el) return; const st = TPW.st;
+  if (!st) { el.querySelector('.tpr-cur').textContent = 'Abrindo a janela no monitor…'; return; }
+  el.querySelector('.tpr-cur').textContent = st.labels[st.cur] ? `${st.labels[st.cur]} · ${st.cur + 1} de ${st.n}` : '—';
+  el.querySelector('.tpr-prog i').style.width = Math.round(st.pct * 100) + '%';
+  el.querySelector('.tpr-play').textContent = st.playing ? 'Pausar' : 'Iniciar';
+  el.querySelector('.tpr-speed').textContent = st.speed.toFixed(1).replace('.', ',');
+  el.querySelector('.tpr-size').textContent = st.size;
+  el.querySelector('.tpr-mir').classList.toggle('primary', st.mirrorH); el.querySelector('.tpr-rot').textContent = 'Girar ⟳' + (st.rot ? ` ${st.rot}°` : ''); el.querySelector('.tpr-rot').classList.toggle('primary', !!st.rot);
+  el.querySelector('.tpr-full').hidden = st.full;
+  const list = el.querySelector('.tpr-list');
+  if (list.childElementCount !== st.labels.length) list.innerHTML = st.labels.map((l, i) => `<button class="chip" data-jump="${i}">${esc(l)}</button>`).join('');
+  [...list.children].forEach((c, i) => c.setAttribute('aria-pressed', i === st.cur ? 'true' : 'false'));
+}
+function closeTpRemote() { clearInterval(TPW.watch); TPW.win = null; TPW.st = null; $('#tpRemote')?.remove(); }
+document.addEventListener('keydown', e => {
+  if (!$('#tpRemote') || e.target.closest?.('input, textarea, select')) return;
+  const m = { ' ': 'play', Enter: 'play', ArrowUp: 'fast', ArrowDown: 'slow', ArrowRight: 'next', PageDown: 'next', ArrowLeft: 'prev', PageUp: 'prev', '+': 'large', '=': 'large', '-': 'small', m: 'mirrorH', M: 'mirrorH', r: 'rotate', R: 'rotate', Home: 'restart' }[e.key];
+  if (m) { e.preventDefault(); e.stopPropagation(); tpSend({ type: 'act', k: m }); }
+}, true);
 function dateGroups(p) {
   const m = new Map();
   for (const v of p.videos) { const k = v.ficha?.data || ''; if (!m.has(k)) m.set(k, []); m.get(k).push(v); }
