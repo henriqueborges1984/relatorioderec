@@ -283,7 +283,7 @@ function unitCard(p, t, o = {}) {
   const isSub = !!t.s;
   const act = S.active && sameT(S.active, t);
   const key = `${t.v}|${t.c}|${t.s || ''}`;
-  const exc = isSub ? (u.descricao || '') : excerpt(c);
+  const exc = isSub ? (u.descricao || u.textoSub || '') : excerpt(c);
   const stOpen = S.openStamps.has(key);
   const meds = p.midias.filter(m => sameT(m, t));
   const nCam = camCount(u);
@@ -306,7 +306,10 @@ function unitCard(p, t, o = {}) {
           <div class="stack" style="gap:6px">${(u.edNotes || []).map((e, i) => `<div class="edcell" data-ed="${e.id}"><span class="edn mono">${i + 1}</span><textarea class="inp" rows="1" data-edt="1" aria-label="Anotação ${i + 1} para o editor" placeholder="Ex.: usar o take 3 até 0:42">${esc(e.texto)}</textarea>${S.confirm === 'ed-' + e.id ? `<button class="btn sm danger" data-act="ed-del-yes">Apagar</button>` : `<button class="iconbtn" data-act="ed-del" aria-label="Apagar anotação">${IC.x}</button>`}</div>`).join('')}</div>
           <div><button class="btn sm" data-act="ed-add">${IC.plus}Inserir anotação</button></div></div>
       </div>
-      ${isSub ? `<div class="field"><label for="ud-${u.id}">O que é esta subcena</label><input class="inp" id="ud-${u.id}" data-u="descricao" value="${esc(u.descricao || '')}" placeholder="Ex.: plano fechado do lettering"></div>` : ''}
+      ${isSub ? `<div class="two subscript">
+        <div class="field"><label for="ud-${u.id}">Descrição da cena (imagem)</label><textarea class="inp" rows="2" id="ud-${u.id}" data-u="descricao" placeholder="Ex.: plano fechado do apresentador, lettering entra à direita">${esc(u.descricao || '')}</textarea></div>
+        <div class="field"><label for="ut-${u.id}">Texto (fala / locução)</label><textarea class="inp" rows="2" id="ut-${u.id}" data-u="textoSub" placeholder="Ex.: APRESENTADOR: Mas afinal, qual é o perfil ideal?">${esc(u.textoSub || '')}</textarea></div>
+      </div>` : ''}
       ${notesList(u.notas, t)}
       ${meds.length ? `<div class="thumbs">${meds.map(m => thumbBtn(m)).join('')}</div>` : ''}
       <div class="row">
