@@ -143,9 +143,9 @@ function renderProject() {
     body = `<div class="row"><span class="spacer"></span><button class="btn" data-act="add-video-manual">${IC.plus}Vídeo sem arquivo</button><button class="btn primary" data-act="add-docx">${IC.upload}Roteiro .docx / .pdf</button></div>
     ${p.videos.length ? groups.map(g => `<section class="stack" style="gap:8px">
       <div class="row"><div class="eyebrow">${g.data ? `Gravação · ${esc(weekday(g.data))} ${esc(fmtDate(g.data))}${g.data === todayYmd() ? ' · HOJE' : ''}` : 'Sem data de gravação'}</div><span class="spacer"></span>${g.data ? `<button class="btn sm" data-act="open-day" data-date="${g.data}" data-k="plano">${IC.calendar}Plano do dia</button>` : ''}</div>
-      <div class="card-list">${g.videos.map(v => { const c = counts(v); return `<button class="pcard vcard" data-act="go" data-h="v-${p.id}-${v.id}" style="--vc:${videoColor(p, v)}"><span class="vbar"></span>
+      <div class="card-list">${g.videos.map(v => { const c = counts(v); return `<div class="vwrap">${S.confirm === 'del-v-' + v.id ? delVideoConfirm(p, v) : ''}<button class="pcard vcard" data-act="go" data-h="v-${p.id}-${v.id}" style="--vc:${videoColor(p, v)}"><span class="vbar"></span>
       <span style="min-width:0;display:flex;flex-direction:column;gap:5px"><span class="eyebrow"><span class="vtag">${esc(videoCode(p, v))}</span>${esc(v.cab.versao || '')}${v.cab.duracao ? ' · ' + esc(v.cab.duracao) : ''}${v.ficha?.local ? ' · ' + esc(v.ficha.local) : ''}</span><span class="t" style="font-size:18px">${esc(videoName(v))}</span>${progressBar(v)}</span>
-      <span class="s mono">${c.valendo}/${c.total}</span></button>`; }).join('')}</div></section>`).join('')
+      <span class="s mono">${c.valendo}/${c.total}</span></button><button class="iconbtn vdel" data-act="ask" data-c="del-v-${v.id}" aria-label="Excluir roteiro ${esc(videoCode(p, v))}" title="Excluir roteiro">${IC.trash}</button></div>`; }).join('')}</div></section>`).join('')
       : `<div class="empty"><strong>Nenhum vídeo ainda</strong>Envie os roteiros da agência em .docx ou .pdf. Pode enviar vários de uma vez.</div>`}`;
   }
   const f = p.formato || {};
@@ -162,6 +162,11 @@ function renderProject() {
     <div class="seg" role="tablist">${tabs.map(([k, l, ic]) => `<button role="tab" aria-selected="${S.ptab === k}" data-act="ptab" data-v="${k}">${ic}${l}</button>`).join('')}</div>
     ${body}
   </section>`;
+}
+function delVideoConfirm(p, v) {
+  const notes = units(v).reduce((a, u) => a + u.notas.length, 0) + v.notas.length; const meds = p.midias.filter(m => m.v === v.id).length;
+  const marks = units(v).filter(hasMarks).length;
+  return `<div class="confirm" style="flex-direction:column;align-items:flex-start;gap:6px"><b>Excluir o roteiro ${esc(videoCode(p, v))} deste projeto?</b><span>${marks || notes || meds ? `Isso apaga também ${[marks && `as marcações de ${marks} cena${marks > 1 ? 's' : ''}`, notes && `${notes} nota${notes > 1 ? 's' : ''} de voz`, meds && `${meds} foto${meds > 1 ? 's/vídeos' : '/vídeo'}`].filter(Boolean).join(', ')} deste aparelho. ` : ''}Arquivos já enviados ao Drive continuam lá.</span><div class="row"><button class="btn sm danger" data-act="del-video-yes" data-v="${v.id}">Excluir roteiro</button><button class="btn sm" data-act="confirm-no">Cancelar</button></div></div>`;
 }
 function dateGroups(p) {
   const m = new Map();
@@ -196,11 +201,11 @@ function renderVideo() {
     <div class="panel stack" style="--vc:${videoColor(p, v)};border-left:6px solid var(--vc)">
       <div class="cab"><span class="code">${esc(cb.codigo || videoCode(p, v))}</span><h2 style="flex:1;min-width:200px">${esc(videoName(v))}</h2></div>
       <div class="cab meta"><span>Data do roteiro: <b>${esc(cb.data || '—')}</b></span><span>Duração: <b>${esc(cb.duracao || '—')}</b></span><span>Cenas: <b>${esc(cb.cenas || v.cenas.length)}</b></span><span>Versão: <b>${esc(cb.versao || '—')}</b></span>${formatoOf(p, v) ? `<span>Formato: <b>${esc(fmtFormato(formatoOf(p, v)))}</b></span>` : ''}</div>
-      <details class="fold"><summary>Editar cabeçalho</summary><div class="grid" style="margin-top:10px">
+      ${S.confirm === 'del-v-' + v.id ? delVideoConfirm(p, v) : ''}
+      <div class="row"><details class="fold" style="flex:1"><summary>Editar cabeçalho</summary><div class="grid" style="margin-top:10px">
         ${[['codigo', 'Código do job'], ['cliente', 'Cliente'], ['titulo', 'Título'], ['data', 'Data do roteiro'], ['duracao', 'Duração'], ['cenas', 'Nº de cenas'], ['versao', 'Versão']].map(([k, l]) => `<div class="field ${k === 'titulo' ? 'wide' : ''}"><label for="cb-${k}">${l}</label><input class="inp" id="cb-${k}" data-cab="${k}" value="${esc(cb[k])}"></div>`).join('')}
         <div class="field wide muted" style="font-size:12.5px">Arquivo: ${esc(v.arquivo || 'criado manualmente')}</div></div>
-        <div class="row" style="margin-top:10px">${S.confirm === 'del-video' ? `<div class="confirm">Remover este vídeo e todas as marcações dele? <button class="btn sm danger" data-act="del-video-yes">Remover</button><button class="btn sm" data-act="confirm-no">Cancelar</button></div>` : `<button class="btn sm danger" data-act="ask" data-c="del-video">${IC.trash}Remover vídeo</button>`}</div>
-      </details>
+      </details>${S.confirm === 'del-v-' + v.id ? '' : `<button class="btn sm danger" data-act="ask" data-c="del-v-${v.id}" style="align-self:flex-start">${IC.trash}Excluir roteiro</button>`}</div>
     </div>
     ${fichaPanel(p, v)}
     <div class="row"><div class="filters" role="group">${[['todas', 'Todas'], ['abertas', 'Em aberto'], ['marcadas', 'Com marcações']].map(([k, l]) => `<button class="chipbtn" aria-pressed="${S.filter === k}" data-act="filter" data-v="${k}">${l}</button>`).join('')}</div><span class="spacer"></span><button class="btn sm" data-act="add-cena">${IC.plus}Cena extra</button></div>
@@ -984,7 +989,18 @@ document.addEventListener('click', async e => {
     case 'ask': S.confirm = b.dataset.c; render(); break;
     case 'confirm-no': S.confirm = null; render(); break;
     case 'del-project-yes': { S.projetos = S.projetos.filter(x => x.id !== p.id); await store.delProject(p.id); go(''); toast('Projeto excluído deste aparelho.'); break; }
-    case 'del-video-yes': { p.videos = p.videos.filter(x => x.id !== S.vId); for (const dd of p.diarias) dd.plano = dd.plano.filter(i => i.k !== 'cena' || i.v !== S.vId); save(p, true); go('p-' + p.id); break; }
+    case 'del-video-yes': {
+      const vid = b.dataset.v || S.vId; const v = findVideo(p, vid); if (!v) break;
+      for (const n of [...v.notas, ...units(v).flatMap(u => u.notas)]) if (n.audioId) store.delBlob(n.audioId);
+      for (const m of p.midias.filter(m => m.v === vid)) if (m.blobId) store.delBlob(m.blobId);
+      p.midias = p.midias.filter(m => m.v !== vid);
+      p.videos = p.videos.filter(x => x.id !== vid);
+      for (const dd of p.diarias) dd.plano = dd.plano.filter(i => i.k !== 'cena' || i.v !== vid);
+      if (S.active?.v === vid) S.active = null;
+      S.confirm = null; save(p, true); toast(`Roteiro ${videoCode(p, v) || ''} excluído do projeto.`);
+      if (S.view === 'video' || S.view === 'relvideo') go('p-' + p.id); else render();
+      break;
+    }
 
     case 'add-docx': fileInput('.docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document', null, true, fs => importDocx(fs)); break;
     case 'add-video-manual': { const v = newVideo(); prefillFicha(p, v); v.cab.titulo = 'Vídeo ' + (p.videos.length + 1); for (let i = 1; i <= 5; i++) { const c = newCena(i); c.manual = true; v.cenas.push(c); } v.cab.cenas = '5'; p.videos.push(v); save(p, true); go(`v-${p.id}-${v.id}`); toast('Vídeo criado com 5 cenas. Ajuste o cabeçalho e adicione cenas se precisar.'); break; }

@@ -335,3 +335,7 @@ details.fold.panel>summary{padding:2px 0}
 .scr .lbl{display:block;font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);white-space:normal}
 .script .editable{cursor:text}
 .script .editable:hover{background:color-mix(in srgb, var(--focus) 6%, transparent)}
+.vwrap{position:relative;display:flex;flex-direction:column;gap:6px}
+.vwrap .vcard{padding-right:52px}
+.vwrap .vdel{position:absolute;right:8px;bottom:8px;color:var(--muted)}
+.vwrap .vdel:hover{color:var(--tally)}
