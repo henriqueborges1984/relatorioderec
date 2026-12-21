@@ -1,5 +1,6 @@
 import { $, $$, uid, esc, cleanHtml, nowIso, clone, hhmm, todayYmd, fmtDate, weekday, mmss, slug, durTxt, fmtBytes, ymdOf, IC, STATUS, STATUS_L, STAMPS, FUNCOES, TIPOS_DIARIA, TIPO_L, EVENTOS, EVENTO_L, PLANOS, ORIENTACOES, RESOLUCOES, FPS, EQUIP_CATS, camLetter, toast } from './util.js';
 import { store, migrateV1 } from './store.js';
+import { parsePdf } from './pdfscript.js';
 import { parseDocx, excerpt, newUnit, newCena, newVideo, newFicha, suggestPrep } from './docx.js';
 import { newProject, newDiaria, projName, videoName, videoCode, videoColor, units, findUnit, findVideo, findDiaria, hasMarks, unitExcerpt, counts, planTimes, diariaLabel, unitsDoneIn, sameT, unitMin, allNotes, planoText, ensureDay, dayVideos, dayInfo, camCount, arquivosText, formatoOf, allPessoasFuncoes } from './model.js';
 import { VoiceRecorder, SR, PROB, parseCenaRef, parseVideoRef, parseArquivo, saysValendo, saysRefazer, saysDialogo, aiConfigured, transcribeBlob, getPasscode, setPasscode, spokenPunctuation } from './voice.js';
@@ -139,13 +140,13 @@ function renderProject() {
     ${p.videos.length ? `<div class="eyebrow" style="margin-top:6px">Por vídeo</div><div class="card-list">${p.videos.map(v => `<button class="pcard vcard" data-act="go" data-h="rv-${p.id}-${v.id}" style="--vc:${videoColor(p, v)}"><span class="vbar"></span><span style="min-width:0"><span class="eyebrow"><span class="vtag">${esc(videoCode(p, v))}</span>Relatório do vídeo</span><br><b>${esc(videoName(v))}</b></span><span class="s">${esc(v.ficha?.data ? fmtDate(v.ficha.data) : '')}</span></button>`).join('')}</div>` : ''}
     ${p.drive?.folderLink ? `<a class="btn" href="${esc(p.drive.folderLink)}" target="_blank" rel="noopener">${IC.drive}Abrir pasta do projeto no Drive</a>` : ''}`;
   } else {
-    body = `<div class="row"><span class="spacer"></span><button class="btn" data-act="add-video-manual">${IC.plus}Vídeo sem arquivo</button><button class="btn primary" data-act="add-docx">${IC.upload}Roteiro .docx</button></div>
+    body = `<div class="row"><span class="spacer"></span><button class="btn" data-act="add-video-manual">${IC.plus}Vídeo sem arquivo</button><button class="btn primary" data-act="add-docx">${IC.upload}Roteiro .docx / .pdf</button></div>
     ${p.videos.length ? groups.map(g => `<section class="stack" style="gap:8px">
       <div class="row"><div class="eyebrow">${g.data ? `Gravação · ${esc(weekday(g.data))} ${esc(fmtDate(g.data))}${g.data === todayYmd() ? ' · HOJE' : ''}` : 'Sem data de gravação'}</div><span class="spacer"></span>${g.data ? `<button class="btn sm" data-act="open-day" data-date="${g.data}" data-k="plano">${IC.calendar}Plano do dia</button>` : ''}</div>
       <div class="card-list">${g.videos.map(v => { const c = counts(v); return `<button class="pcard vcard" data-act="go" data-h="v-${p.id}-${v.id}" style="--vc:${videoColor(p, v)}"><span class="vbar"></span>
       <span style="min-width:0;display:flex;flex-direction:column;gap:5px"><span class="eyebrow"><span class="vtag">${esc(videoCode(p, v))}</span>${esc(v.cab.versao || '')}${v.cab.duracao ? ' · ' + esc(v.cab.duracao) : ''}${v.ficha?.local ? ' · ' + esc(v.ficha.local) : ''}</span><span class="t" style="font-size:18px">${esc(videoName(v))}</span>${progressBar(v)}</span>
       <span class="s mono">${c.valendo}/${c.total}</span></button>`; }).join('')}</div></section>`).join('')
-      : `<div class="empty"><strong>Nenhum vídeo ainda</strong>Envie os roteiros .docx da agência. Pode enviar vários de uma vez.</div>`}`;
+      : `<div class="empty"><strong>Nenhum vídeo ainda</strong>Envie os roteiros da agência em .docx ou .pdf. Pode enviar vários de uma vez.</div>`}`;
   }
   const f = p.formato || {};
   app().innerHTML = `<section class="stack">
@@ -435,7 +436,7 @@ function renderConfig() {
     </div>
     <div class="panel stack"><h3>Armazenamento neste aparelho</h3><div class="muted" style="font-size:13.5px" id="storeInfo">Calculando…</div>
       <div class="row"><button class="btn" data-act="free-space">Liberar espaço (mídias já enviadas ao Drive)</button><button class="btn" data-act="import-backup">${IC.upload}Importar backup</button></div></div>
-    <div class="muted" style="font-size:12px">Relatório de Set · versão 2.2</div>
+    <div class="muted" style="font-size:12px">Relatório de Set · versão 2.3</div>
   </section>`;
   if (navigator.storage?.estimate) navigator.storage.estimate().then(e => { const el = $('#storeInfo'); if (el) el.textContent = `Usando ${fmtBytes(e.usage || 0)} de ${fmtBytes(e.quota || 0)} disponíveis no navegador.`; }).catch(() => {});
 }
@@ -928,7 +929,7 @@ document.addEventListener('click', async e => {
     case 'del-project-yes': { S.projetos = S.projetos.filter(x => x.id !== p.id); await store.delProject(p.id); go(''); toast('Projeto excluído deste aparelho.'); break; }
     case 'del-video-yes': { p.videos = p.videos.filter(x => x.id !== S.vId); for (const dd of p.diarias) dd.plano = dd.plano.filter(i => i.k !== 'cena' || i.v !== S.vId); save(p, true); go('p-' + p.id); break; }
 
-    case 'add-docx': fileInput('.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document', null, true, fs => importDocx(fs)); break;
+    case 'add-docx': fileInput('.docx,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document', null, true, fs => importDocx(fs)); break;
     case 'add-video-manual': { const v = newVideo(); prefillFicha(p, v); v.cab.titulo = 'Vídeo ' + (p.videos.length + 1); for (let i = 1; i <= 5; i++) { const c = newCena(i); c.manual = true; v.cenas.push(c); } v.cab.cenas = '5'; p.videos.push(v); save(p, true); go(`v-${p.id}-${v.id}`); toast('Vídeo criado com 5 cenas. Ajuste o cabeçalho e adicione cenas se precisar.'); break; }
     case 'add-cena': { const v = V(); const max = Math.max(0, ...v.cenas.map(c => parseInt(c.numero, 10) || 0)); const c = newCena(max + 1); c.manual = true; c.stamps = ['adicionada']; v.cenas.push(c); save(p); render(); toast(`Cena ${c.numero} adicionada.`); break; }
 
@@ -1147,12 +1148,13 @@ async function importDocx(files) {
   let last = null;
   for (const f of files) {
     try {
-      if (!/\.docx$/i.test(f.name)) throw new Error('Envie o roteiro em .docx (Word).');
-      const v = await parseDocx(f);
+      const isPdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf';
+      if (!isPdf && !/\.docx$/i.test(f.name)) throw new Error('Envie o roteiro em .docx (Word) ou .pdf.');
+      const v = isPdf ? await parsePdf(f) : await parseDocx(f);
       for (const c of v.cenas) { c.prep = c.prep || {}; c.diarias = c.diarias || []; suggestPrep(c); }
       prefillFicha(p, v); p.videos.push(v); last = v;
       if (!p.agencia && v.cab.cliente) p.agencia = v.cab.cliente;
-      toast(`${v.cab.codigo || f.name}: ${v.cenas.length} cenas importadas.`);
+      toast(`${v.cab.codigo || f.name}: ${v.cenas.length} cenas importadas${isPdf ? ' do PDF. Confira os textos das cenas.' : '.'}`, isPdf ? 5000 : 3200);
     } catch (err) { toast(`${f.name}: ${err.message || err}`, 6000); }
   }
   save(p, true);

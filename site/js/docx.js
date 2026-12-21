@@ -85,7 +85,7 @@ function rowCells(tr) {
 }
 const norm = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
 
-function parseCab(lines, filename) {
+export function parseCab(lines, filename) {
   const cab = { codigo:'', cliente:'', titulo:'', data:'', duracao:'', cenas:'', versao:'' };
   const all = lines.join(' | ');
   let m;

@@ -13,5 +13,6 @@ Instalação e configuração: veja [GUIA-DE-INSTALACAO.md](GUIA-DE-INSTALACAO.m
 
 Estrutura:
 - `site/`: o app (HTML, CSS e JavaScript, sem build)
+- `site/vendor/pdfjs/`: leitor de PDF (pdf.js 3.11.174, Mozilla, licença Apache 2.0), usado para importar roteiros em PDF
 - `netlify/functions/transcribe.mjs`: ponte privada com a OpenAI para transcrever áudio
 - `netlify.toml`: configuração do Netlify
