@@ -9,7 +9,7 @@ import * as drive from './drive.js';
 import { callSheetHtml, diariaReportHtml, projectReportHtml, callSheetPdf, diariaReportPdf, projectReportPdf, diariaText, mapsUrl, videoReportHtml, videoReportPdf, fmtFormato, downloadUrl, callSheetDocx, diariaReportDocx, projectReportDocx, videoReportDocx, repOpts } from './reports.js';
 import CONFIG from './config.js';
 import { merge3, comparable } from './merge.js';
-import { openPrompter, tpPrefs } from './teleprompter.js';
+import { TpLink } from './tplink.js';
 
 /* ============================== state ============================== */
 const S = {
@@ -31,6 +31,7 @@ function save(p, now) {
   S.dirty.add(p.id);
   const go = () => { timers.delete(p.id); store.putProject(clone(p)).catch(e => toast('Não foi possível salvar no aparelho: ' + (e?.message || e))); scheduleAutoSync(); };
   if (now) go(); else timers.set(p.id, setTimeout(go, 250));
+  if (TP.pid === p.id) tpPushSoon();
 }
 function flushAll() { for (const [id, t] of timers) { clearTimeout(t); const p = S.projetos.find(x => x.id === id); if (p) store.putProject(clone(p)).catch(() => {}); } timers.clear(); }
 addEventListener('pagehide', flushAll);
@@ -84,7 +85,7 @@ function syncChip() {
 }
 function setTop(crumb, acts = '') {
   $('#crumb').textContent = crumb || '';
-  $('#topacts').innerHTML = (S.view !== 'inicio' && S.view !== 'config' ? syncChip() : '') + acts;
+  $('#topacts').innerHTML = tpChip() + (S.view !== 'inicio' && S.view !== 'config' ? syncChip() : '') + acts;
 }
 
 /* ============================== render ============================== */
@@ -124,7 +125,7 @@ function renderHome() {
 /* ---------- project ---------- */
 function renderProject() {
   const p = P(); if (!p) return go('inicio');
-  setTop(projName(p));
+  setTop(projName(p), TP.pid === p.id ? '' : `<button class="btn sm" data-act="tp-open" title="Mandar os textos deste projeto para o app Teleprompter">${IC.play}<span>Ativar Teleprompter</span></button>`);
   if (!['videos', 'equipe', 'relatorios'].includes(S.ptab)) S.ptab = 'videos';
   const tabs = [['videos', 'Vídeos', IC.film], ['equipe', 'Equipe', IC.people], ['relatorios', 'Relatório', IC.report]];
   const groups = dateGroups(p);
@@ -169,89 +170,6 @@ function delVideoConfirm(p, v) {
   const marks = units(v).filter(hasMarks).length;
   return `<div class="confirm" style="flex-direction:column;align-items:flex-start;gap:6px"><b>Excluir o roteiro ${esc(videoCode(p, v))} deste projeto?</b><span>${marks || notes || meds ? `Isso apaga também ${[marks && `as marcações de ${marks} cena${marks > 1 ? 's' : ''}`, notes && `${notes} nota${notes > 1 ? 's' : ''} de voz`, meds && `${meds} foto${meds > 1 ? 's/vídeos' : '/vídeo'}`].filter(Boolean).join(', ')} deste aparelho. ` : ''}Arquivos já enviados ao Drive continuam lá.</span><div class="row"><button class="btn sm danger" data-act="del-video-yes" data-v="${v.id}">Excluir roteiro</button><button class="btn sm" data-act="confirm-no">Cancelar</button></div></div>`;
 }
-/* ---------- teleprompter ---------- */
-function prompterBlock(p, t, withCode) {
-  const v = findVideo(p, t.v); const c = v && v.cenas.find(x => x.id === t.c); if (!c) return null;
-  const u = t.s ? c.subcenas.find(x => x.id === t.s) : c; if (!u) return null;
-  const text = t.s ? (u.textoSub || '') : [c.textoTxt || '', ...(c.complementos || []).map(x => x.textoTxt || '')].filter(x => x.trim()).join('\n\n');
-  return { t, label: `${withCode ? videoCode(p, v) + ' · ' : ''}CENA ${u.numero}`, text };
-}
-async function startPrompter(p, ts, title, startT) {
-  const multi = new Set(ts.map(t => t.v)).size > 1;
-  const all = ts.map(t => prompterBlock(p, t, multi)).filter(Boolean);
-  const withText = all.filter(b => b.text.trim());
-  if (!withText.length) return toast('Nenhuma cena com texto no bloco TEXTO.');
-  const start = startT ? Math.max(0, withText.findIndex(b => sameT(b.t, startT))) : 0;
-  const blocks = withText.map(b => ({ label: b.label, text: b.text }));
-  if (tpPrefs().second && await openOnSecondScreen(blocks, title, start)) return;
-  openPrompter(blocks, { title, start });
-}
-/* teleprompter on the second monitor: text in its own window there, this window becomes the remote */
-const TPW = { win: null, pending: null, st: null, title: '', watch: 0 };
-const tpSend = msg => { try { TPW.win?.postMessage({ rdsTp: 1, ...msg }, location.origin); } catch {} };
-async function openOnSecondScreen(blocks, title, start) {
-  if (window.screen.isExtended === false || !('getScreenDetails' in window)) return false;
-  let sd; try { sd = await window.getScreenDetails(); } catch { toast('Para abrir no segundo monitor, permita "Gerenciar janelas" para este site (ícone ao lado do endereço).'); return false; }
-  const others = sd.screens.filter(x => x !== sd.currentScreen); if (!others.length) return false;
-  const tgt = others.find(x => !x.isInternal) || others[0];
-  const feat = `popup=1,left=${tgt.availLeft},top=${tgt.availTop},width=${tgt.availWidth},height=${tgt.availHeight}`;
-  const w = window.open('tp.html', 'rds-teleprompter', feat);
-  if (!w) { toast('O navegador bloqueou a janela do teleprompter. Toque de novo em Teleprompter ou permita pop-ups deste site.'); return true; }
-  try { w.moveTo(tgt.availLeft, tgt.availTop); w.resizeTo(tgt.availWidth, tgt.availHeight); } catch {}
-  TPW.win = w; TPW.title = title; TPW.st = null; TPW.pending = { type: 'open', blocks, title, start };
-  tpSend(TPW.pending); // window already open from before: it gets the new script right away
-  showTpRemote(tgt.label || 'segundo monitor');
-  clearInterval(TPW.watch); TPW.watch = setInterval(() => { if (!TPW.win || TPW.win.closed) closeTpRemote(); }, 800);
-  return true;
-}
-window.addEventListener('message', e => {
-  if (e.origin !== location.origin || !e.data?.rdsTp || e.source !== TPW.win) return;
-  const d = e.data;
-  if (d.type === 'ready' && TPW.pending) tpSend(TPW.pending);
-  else if (d.type === 'state') { TPW.st = d.st; paintTpRemote(); }
-  else if (d.type === 'closed') setTimeout(() => { if (!TPW.win || TPW.win.closed) closeTpRemote(); }, 300);
-});
-function showTpRemote(screenName) {
-  $('#tpRemote')?.remove();
-  const el = document.createElement('div'); el.id = 'tpRemote'; el.className = 'tpr';
-  el.innerHTML = `<div class="tpr-box"><div class="row"><div><div class="eyebrow">Teleprompter no ${esc(screenName)}</div><div class="tpr-t">${esc(TPW.title)}</div></div><span class="spacer"></span><button class="btn sm" data-tp="here">Trazer para esta tela</button><button class="btn sm danger" data-tp="close">${IC.x}Fechar</button></div>
-    <div class="tpr-full" hidden>Clique uma vez na tela do monitor para ficar em tela cheia.</div>
-    <div class="tpr-scene"><span class="tpr-cur">—</span><div class="tpr-prog"><i></i></div></div>
-    <div class="tpr-ctl"><button class="btn" data-tp="restart" aria-label="Voltar ao início">⟲</button><button class="btn" data-tp="prev">◀ Cena</button><button class="btn primary tpr-play" data-tp="play">Iniciar</button><button class="btn" data-tp="next">Cena ▶</button></div>
-    <div class="tpr-ctl"><span class="tpr-grp">Velocidade <button class="btn sm" data-tp="slow">−</button><b class="tpr-speed mono"></b><button class="btn sm" data-tp="fast">+</button></span><span class="tpr-grp">Fonte <button class="btn sm" data-tp="small">A−</button><b class="tpr-size mono"></b><button class="btn sm" data-tp="large">A+</button></span><button class="btn sm tpr-mir" data-tp="mirrorH">Espelhar ⇋</button><button class="btn sm tpr-rot" data-tp="rotate">Girar ⟳</button></div>
-    <div class="tpr-list"></div>
-    <div class="muted" style="font-size:12.5px">Atalhos neste notebook: Espaço inicia/pausa · ↑ ↓ velocidade · ← → cena · + − fonte · M espelho · R gira. Pedal ou controle Bluetooth funciona nas duas janelas.</div></div>`;
-  document.body.appendChild(el);
-  el.addEventListener('click', e => {
-    const b = e.target.closest('[data-tp]'); const j = e.target.closest('[data-jump]');
-    if (j) return tpSend({ type: 'jump', i: +j.dataset.jump });
-    if (!b) return; const k = b.dataset.tp;
-    if (k === 'close') { tpSend({ type: 'close' }); setTimeout(() => { try { TPW.win?.close(); } catch {} closeTpRemote(); }, 200); }
-    else if (k === 'here') { const pd = TPW.pending, cur = TPW.st?.cur || 0; tpSend({ type: 'close' }); try { TPW.win?.close(); } catch {} closeTpRemote(); if (pd) openPrompter(pd.blocks, { title: pd.title, start: cur }); }
-    else tpSend({ type: 'act', k });
-  });
-  paintTpRemote();
-}
-function paintTpRemote() {
-  const el = $('#tpRemote'); if (!el) return; const st = TPW.st;
-  if (!st) { el.querySelector('.tpr-cur').textContent = 'Abrindo a janela no monitor…'; return; }
-  el.querySelector('.tpr-cur').textContent = st.labels[st.cur] ? `${st.labels[st.cur]} · ${st.cur + 1} de ${st.n}` : '—';
-  el.querySelector('.tpr-prog i').style.width = Math.round(st.pct * 100) + '%';
-  el.querySelector('.tpr-play').textContent = st.playing ? 'Pausar' : 'Iniciar';
-  el.querySelector('.tpr-speed').textContent = st.speed.toFixed(1).replace('.', ',');
-  el.querySelector('.tpr-size').textContent = st.size;
-  el.querySelector('.tpr-mir').classList.toggle('primary', st.mirrorH); el.querySelector('.tpr-rot').textContent = 'Girar ⟳' + (st.rot ? ` ${st.rot}°` : ''); el.querySelector('.tpr-rot').classList.toggle('primary', !!st.rot);
-  el.querySelector('.tpr-full').hidden = st.full;
-  const list = el.querySelector('.tpr-list');
-  if (list.childElementCount !== st.labels.length) list.innerHTML = st.labels.map((l, i) => `<button class="chip" data-jump="${i}">${esc(l)}</button>`).join('');
-  [...list.children].forEach((c, i) => c.setAttribute('aria-pressed', i === st.cur ? 'true' : 'false'));
-}
-function closeTpRemote() { clearInterval(TPW.watch); TPW.win = null; TPW.st = null; $('#tpRemote')?.remove(); }
-document.addEventListener('keydown', e => {
-  if (!$('#tpRemote') || e.target.closest?.('input, textarea, select')) return;
-  const m = { ' ': 'play', Enter: 'play', ArrowUp: 'fast', ArrowDown: 'slow', ArrowRight: 'next', PageDown: 'next', ArrowLeft: 'prev', PageUp: 'prev', '+': 'large', '=': 'large', '-': 'small', m: 'mirrorH', M: 'mirrorH', r: 'rotate', R: 'rotate', Home: 'restart' }[e.key];
-  if (m) { e.preventDefault(); e.stopPropagation(); tpSend({ type: 'act', k: m }); }
-}, true);
 function dateGroups(p) {
   const m = new Map();
   for (const v of p.videos) { const k = v.ficha?.data || ''; if (!m.has(k)) m.set(k, []); m.get(k).push(v); }
@@ -278,7 +196,7 @@ function funcaoSelect(p, val, attrs, cls = '') {
 /* ---------- video ---------- */
 function renderVideo() {
   const p = P(), v = V(); if (!p || !v) return go(p ? 'p-' + p.id : 'inicio');
-  setTop(`${videoCode(p, v)} · ${projName(p)}`, `<button class="btn sm" data-act="prompter" title="Teleprompter com o texto do roteiro">${IC.play}<span>Teleprompter</span></button><button class="btn sm" data-act="go" data-h="rv-${p.id}-${v.id}">${IC.report}<span>Relatório</span></button><button class="btn sm" data-act="go" data-h="p-${p.id}">${IC.back}<span>Projeto</span></button>`);
+  setTop(`${videoCode(p, v)} · ${projName(p)}`, `<button class="btn sm" data-act="go" data-h="rv-${p.id}-${v.id}">${IC.report}<span>Relatório</span></button><button class="btn sm" data-act="go" data-h="p-${p.id}">${IC.back}<span>Projeto</span></button>`);
   const cb = v.cab;
   const list = v.cenas.filter(c => sceneFilter(c));
   app().innerHTML = `<section class="stack">
@@ -477,7 +395,7 @@ function notesList(notas, t) {
 /* ---------- day (plan of all videos recorded on the same date) ---------- */
 function renderDiaria() {
   const p = P(), d = Dd(); if (!p || !d) return go(p ? 'p-' + p.id : 'inicio');
-  setTop(`Plano do dia · ${fmtDate(d.data)}`, `<button class="btn sm" data-act="prompter-day" title="Teleprompter com os textos na ordem do plano">${IC.play}<span>Teleprompter</span></button><button class="btn sm" data-act="go" data-h="p-${p.id}">${IC.back}<span>Projeto</span></button>`);
+  setTop(`Plano do dia · ${fmtDate(d.data)}`, `<button class="btn sm" data-act="go" data-h="p-${p.id}">${IC.back}<span>Projeto</span></button>`);
   if (!['plano', 'set', 'relatorio'].includes(S.dtab)) S.dtab = 'plano';
   const tabs = [['plano', 'Plano'], ['set', 'Set'], ['relatorio', 'Relatório do dia']];
   let body = '';
@@ -916,6 +834,75 @@ function renderSoon() {
   S.renderPending = false; render();
 }
 document.addEventListener('focusout', () => setTimeout(() => { if (S.renderPending) renderSoon(); }, 300));
+
+/* ---------- link with the Teleprompter app (separate app at /tp, direct connection over the local network) ---------- */
+const TP_URL = new URL('../tp/', document.baseURI).href;
+const TP = { link: null, pid: null, code: '', status: 'off', detail: '', lastFollow: '' };
+const tpSaved = () => { try { return JSON.parse(localStorage.getItem('rds-tp-link') || 'null'); } catch { return null; } };
+function tpSnapshot(p) {
+  return {
+    id: p.id, nome: projName(p),
+    videos: p.videos.map(v => ({ id: v.id, code: videoCode(p, v), nome: videoName(v), cenas: v.cenas.map(c => ({ id: c.id, numero: c.numero, texto: c.textoTxt || '', comps: (c.complementos || []).map(x => x.textoTxt || ''), subs: c.subcenas.map(u => ({ id: u.id, numero: u.numero, texto: u.textoSub || '' })) })) })),
+    dias: [...p.diarias].sort((a, b) => (a.data || '').localeCompare(b.data || '')).filter(d => d.plano.some(i => i.k === 'cena')).map(d => ({ id: d.id, label: `${diariaLabel(p, d)} · ${fmtDate(d.data)}`, plano: d.plano.filter(i => i.k === 'cena').map(i => ({ v: i.v, c: i.c, s: i.s || null })) })),
+  };
+}
+let tpPushT = 0;
+function tpPushSoon() { clearTimeout(tpPushT); tpPushT = setTimeout(tpPush, 400); }
+function tpPush() { const p = S.projetos.find(x => x.id === TP.pid); if (p && TP.link?.connected) TP.link.send({ type: 'project', proj: tpSnapshot(p) }); }
+function tpFollowTick() {
+  if (!TP.link?.connected) return;
+  const a = S.active && S.pId === TP.pid ? { v: S.active.v, c: S.active.c, s: S.active.s || null } : null;
+  const k = JSON.stringify(a); if (k === TP.lastFollow) return; TP.lastFollow = k;
+  if (a) TP.link.send({ type: 'follow', t: a });
+}
+setInterval(tpFollowTick, 600);
+function tpOnMessage(m) {
+  const p = S.projetos.find(x => x.id === TP.pid); if (!p) return;
+  if (m.type === 'hello') { tpPush(); TP.lastFollow = ''; tpFollowTick(); }
+  else if (m.type === 'edit' && m.t) {
+    const c = findUnit(p, { v: m.t.v, c: m.t.c }); if (!c) return;
+    const text = String(m.text ?? '');
+    if (m.t.s) { const u = c.subcenas.find(x => x.id === m.t.s); if (!u || (u.textoSub || '') === text) return; u.textoSub = text; touch(u, p, m.t.v); save(p); }
+    else applyScriptField(p, { v: m.t.v, c: m.t.c }, c, 'texto', Number.isInteger(m.idx) ? m.idx : -1, text);
+    if (S.editScript === c.id) S.editScript = null;
+    renderSoon();
+  }
+}
+function tpStart(pid, code) {
+  TP.link?.stop(true); TP.pid = pid; TP.code = code; TP.lastFollow = '';
+  try { localStorage.setItem('rds-tp-link', JSON.stringify({ pid, code })); } catch {}
+  TP.link = new TpLink('guest', {
+    onStatus: (st, detail) => { const was = TP.status; TP.status = st; TP.detail = detail; if (st === 'connected') { TP.link.send({ type: 'hello', from: 'relatorio' }); tpPush(); if (was !== 'connected') toast('Teleprompter conectado.'); } tpRefreshUi(); },
+    onMessage: tpOnMessage,
+  });
+  TP.link.start(code);
+}
+function tpStop() { TP.link?.stop(); TP.link = null; TP.pid = null; TP.status = 'off'; try { localStorage.removeItem('rds-tp-link'); } catch {} tpRefreshUi(); }
+function tpChip() {
+  if (!TP.pid) return '';
+  const st = { connected: ['ok', 'TP conectado'], connecting: ['busy', 'TP conectando…'], waiting: ['busy', 'TP conectando…'], error: ['pend', 'TP sem conexão'], off: ['pend', 'TP desligado'] }[TP.status] || ['pend', 'TP'];
+  return `<button class="sync ${st[0]}" data-act="tp-open" title="${esc(TP.detail || '')}"><span class="d"></span>${st[1]}</button>`;
+}
+function tpRefreshUi() {
+  const acts = $('#topacts'); if (acts) { acts.querySelector('[data-act="tp-open"].sync')?.remove(); if (TP.pid) acts.insertAdjacentHTML('afterbegin', tpChip()); }
+  if ($('#tpSheet')) $('#tpSheet').outerHTML = tpSheetHtml();
+  if (S.view === 'projeto' && !sheet.isOpen) renderSoon();
+}
+function tpSheetHtml() {
+  const p = P(); const linked = TP.pid && S.projetos.find(x => x.id === TP.pid);
+  if (!TP.pid) return `<div id="tpSheet" class="stack"><h3>Ativar Teleprompter</h3>
+    <p class="muted" style="margin:0">No computador do teleprompter, abra <b>${esc(TP_URL.replace(/^https?:\/\//, ''))}</b> no Chrome. Ele mostra um código de 6 dígitos. Digite aqui:</p>
+    <input class="inp mono" id="tpCode" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="000000" style="font-size:28px;letter-spacing:.3em;text-align:center">
+    <p class="muted" style="margin:0;font-size:13px">Os dois precisam de internet só para se encontrar (o hotspot do celular serve). Depois, os textos passam direto pela rede e a conexão continua mesmo sem internet.</p>
+    <div class="row"><button class="btn primary" data-act="tp-connect">Conectar${p ? ` · ${esc(projName(p))}` : ''}</button><button class="btn" data-act="sheet-close">Cancelar</button></div></div>`;
+  const msg = { connected: 'Conectado. Os textos deste projeto vão para o teleprompter, e os ajustes feitos lá voltam para cá.', connecting: 'Procurando o teleprompter…', waiting: 'Procurando o teleprompter…', off: 'Desligado.' }[TP.status] || '';
+  return `<div id="tpSheet" class="stack"><h3>Teleprompter</h3>
+    <div><span class="eyebrow">Projeto</span><div><b>${esc(linked ? projName(linked) : '—')}</b> · código <span class="mono">${esc(TP.code)}</span></div></div>
+    <div class="${TP.status === 'connected' ? '' : 'muted'}">${esc(msg)}${TP.detail && TP.status !== 'connected' ? `<br><span style="font-size:13px">${esc(TP.detail)}</span>` : ''}</div>
+    <p class="muted" style="margin:0;font-size:13px">Ao abrir uma cena aqui, o teleprompter pula para ela (se o operador deixar "Seguir o Relatório" ligado e o texto estiver parado).</p>
+    <div class="row">${p && p.id !== TP.pid ? `<button class="btn" data-act="tp-switch">Usar este projeto</button>` : ''}<button class="btn danger" data-act="tp-stop">Desconectar</button><button class="btn" data-act="sheet-close">Fechar</button></div></div>`;
+}
+{ const sv = tpSaved(); if (sv?.pid && sv?.code) setTimeout(() => { if (S.projetos.some(x => x.id === sv.pid)) tpStart(sv.pid, sv.code); }, 1500); }
 async function syncData(p, interactive = false) {
   if (!p || dataBusy || !drive.driveConfigured() || !navigator.onLine) return false;
   if (!drive.driveConnected()) { if (!interactive) return false; try { await drive.connect(true); } catch (e) { toast(e.message); return false; } }
@@ -1073,8 +1060,10 @@ document.addEventListener('click', async e => {
     case 'ask': S.confirm = b.dataset.c; render(); break;
     case 'confirm-no': S.confirm = null; render(); break;
     case 'del-project-yes': { S.projetos = S.projetos.filter(x => x.id !== p.id); await store.delProject(p.id); go(''); toast('Projeto excluído deste aparelho.'); break; }
-    case 'prompter': { const v = V(); const ts = v.cenas.flatMap(c => [{ v: v.id, c: c.id, s: null }, ...c.subcenas.map(x => ({ v: v.id, c: c.id, s: x.id }))]); startPrompter(p, ts, `${videoCode(p, v)} · ${videoName(v)}`, S.active?.v === v.id ? S.active : null); break; }
-    case 'prompter-day': { const d = Dd(); startPrompter(p, d.plano.filter(i => i.k === 'cena').map(i => ({ v: i.v, c: i.c, s: i.s || null })), `Plano do dia · ${fmtDate(d.data)}`); break; }
+    case 'tp-open': sheet.open(tpSheetHtml()); setTimeout(() => $('#tpCode')?.focus(), 50); break;
+    case 'tp-connect': { const code = ($('#tpCode')?.value || '').replace(/\D/g, ''); if (code.length !== 6) { toast('Digite os 6 dígitos que aparecem no teleprompter.'); break; } tpStart(p.id, code); sheet.close(); render(); break; }
+    case 'tp-stop': tpStop(); sheet.close(); render(); break;
+    case 'tp-switch': { TP.pid = p.id; try { localStorage.setItem('rds-tp-link', JSON.stringify({ pid: p.id, code: TP.code })); } catch {} tpPush(); TP.lastFollow = ''; sheet.close(); render(); toast('Teleprompter agora com este projeto.'); break; }
     case 'del-video-yes': {
       const vid = b.dataset.v || S.vId; const v = findVideo(p, vid); if (!v) break;
       for (const n of [...v.notas, ...units(v).flatMap(u => u.notas)]) if (n.audioId) store.delBlob(n.audioId);

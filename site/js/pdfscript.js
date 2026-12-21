@@ -8,8 +8,8 @@ function loadPdfJs() {
   if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
   if (libP) return libP;
   libP = new Promise((res, rej) => {
-    const s = document.createElement('script'); s.src = 'vendor/pdfjs/pdf.min.js';
-    s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdfjs/pdf.worker.min.js'; res(window.pdfjsLib); };
+    const s = document.createElement('script'); s.src = new URL('../vendor/pdfjs/pdf.min.js', import.meta.url).href;
+    s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.js', import.meta.url).href; res(window.pdfjsLib); };
     s.onerror = () => { libP = null; rej(new Error('Não foi possível carregar o leitor de PDF. Abra o app com internet uma vez e tente de novo.')); };
     document.head.appendChild(s);
   });

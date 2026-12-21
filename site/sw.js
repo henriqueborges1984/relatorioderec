@@ -1,9 +1,9 @@
 // Relatório de Set — offline cache. Bump VERSION on each release.
-const VERSION = 'rds-2.6.1';
+const VERSION = 'rds-2.7.0';
 const CORE = ['./', './index.html', './app.css', './manifest.webmanifest', './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png',
-  './js/main.js', './js/util.js', './js/store.js', './js/docx.js', './js/model.js', './js/minipdf.js', './js/reports.js', './js/voice.js', './js/media.js', './js/drive.js', './js/config.js', './js/merge.js', './js/teleprompter.js', './js/tp-window.js', './tp.html', './js/pdfscript.js', './js/docxout.js', './vendor/pdfjs/pdf.min.js', './vendor/pdfjs/pdf.worker.min.js'];
+  './js/main.js', './js/util.js', './js/store.js', './js/docx.js', './js/model.js', './js/minipdf.js', './js/reports.js', './js/voice.js', './js/media.js', './js/drive.js', './js/config.js', './js/merge.js', './js/tplink.js',  './js/pdfscript.js', './js/docxout.js', './vendor/pdfjs/pdf.min.js', './vendor/pdfjs/pdf.worker.min.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(CORE)).then(() => self.skipWaiting())); });
-self.addEventListener('activate', e => { e.waitUntil((async () => { for (const k of await caches.keys()) if (k !== VERSION) await caches.delete(k); await self.clients.claim(); })()); });
+self.addEventListener('activate', e => { e.waitUntil((async () => { for (const k of await caches.keys()) if (k.startsWith('rds-') && k !== VERSION) await caches.delete(k); await self.clients.claim(); })()); });
 self.addEventListener('fetch', e => {
   const req = e.request; if (req.method !== 'GET') return;
   const url = new URL(req.url);

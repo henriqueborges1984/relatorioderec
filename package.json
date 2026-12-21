@@ -1,0 +1,8 @@
+{
+  "name": "relatorio-de-set",
+  "private": true,
+  "description": "Relatório de Set + Teleprompter. Só as funções do Netlify usam dependências; o site não tem build.",
+  "dependencies": {
+    "@netlify/blobs": "^8.2.0"
+  }
+}

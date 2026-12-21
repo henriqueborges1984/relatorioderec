@@ -84,10 +84,11 @@ export function openPrompter(blocks, { title = '', start = 0, onState = null, on
   document.body.appendChild(root);
   const $ = s => root.querySelector(s);
   const stage = $('.tp-stage'), flip = $('.tp-flip'), text = $('.tp-text'), line = $('.tp-line'), shade = $('.tp-s1'), jump = $('.tp-jump');
+  let items = [];
   let y = 0, playing = false, last = 0, raf = 0, idleT = 0, cdT = 0, panel = null, blkEls = [], wake = null;
 
   const build = () => {
-    const items = blocks.map(b => ({ ...b, t: cleanText(b.text, o) })).filter(b => b.t);
+    items = blocks.map(b => ({ ...b, t: cleanText(b.text, o) })).filter(b => b.t);
     text.innerHTML = items.length ? items.map((b, i) => `<div class="tp-blk" data-i="${i}">${o.labels && b.label ? `<span class="tp-lbl">${esc(b.label)}</span>` : ''}${esc(b.t)}</div>`).join('') + '<div class="tp-end">— FIM —</div>'
       : '<div class="tp-end" style="font-size:.5em">Nenhum texto nos blocos TEXTO deste roteiro.</div>';
     blkEls = [...text.querySelectorAll('.tp-blk')];
@@ -126,7 +127,7 @@ export function openPrompter(blocks, { title = '', start = 0, onState = null, on
   };
   let emitT = 0;
   const emit = () => { if (!onState || emitT) return; emitT = setTimeout(() => { emitT = 0; onState(state()); }, 120); };
-  const state = () => ({ cur: curBlock(), n: blkEls.length, labels: blocks.filter(b => cleanText(b.text, o)).map(b => b.label), playing, speed: o.speed, size: o.size, mirrorH: o.mirrorH, pct: maxY() ? y / maxY() : 0, rot: o.rot, full: !!document.fullscreenElement });
+  const state = () => ({ cur: curBlock(), n: blkEls.length, labels: items.map(b => b.label), key: items[curBlock()]?.key ?? null, playing, speed: o.speed, size: o.size, mirrorH: o.mirrorH, pct: maxY() ? y / maxY() : 0, rot: o.rot, full: !!document.fullscreenElement });
   const pxPerSec = () => o.speed * parseFloat(text.style.fontSize) * 0.24; // speed 3 ≈ normal speech (~150 words/min)
   const tick = ts => {
     if (!playing) return;
@@ -228,6 +229,14 @@ export function openPrompter(blocks, { title = '', start = 0, onState = null, on
   }
   document.addEventListener('fullscreenchange', emit);
   build(); goBlock(start); poke();
-  return { close, act, jump: i => goBlock(i), state };
+  // new text while open (edits from the other machine): keep the reader where they were
+  const update = nb => {
+    const i = curBlock(), key = items[i]?.key, el = blkEls[i], off = el ? y - blkTop(el) : 0;
+    blocks = nb; build();
+    let j = key != null ? items.findIndex(b => b.key === key) : -1; if (j < 0) j = Math.min(i, items.length - 1);
+    const ne = blkEls[j]; if (ne) { y = blkTop(ne) + off; clamp(); paint(); }
+  };
+  const jumpKey = key => { const j = items.findIndex(b => b.key === key); if (j >= 0) goBlock(j); return j >= 0; };
+  return { close, act, jump: i => goBlock(i), jumpKey, update, state, isPlaying: () => playing };
 }
 export const tpPrefs = load;
