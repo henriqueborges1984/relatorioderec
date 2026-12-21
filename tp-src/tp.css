@@ -25,3 +25,9 @@
 .blk .lbl-inp{max-width:220px;font-size:14px}
 .blk .tx{font-size:17px;line-height:1.45;resize:vertical;min-height:64px}
 .brand .dot{background:var(--info)}
+.qrgrid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media (max-width:700px){.qrgrid{grid-template-columns:1fr}}
+.qrbox{background:#fff;border:1px solid var(--line);border-radius:10px;padding:8px;aspect-ratio:1;display:flex;align-items:center;justify-content:center;max-width:380px}
+.qrbox svg{width:100%;height:100%}
+.qrcam{width:100%;max-width:380px;aspect-ratio:4/3;background:#111;border-radius:10px;object-fit:cover;transform:scaleX(-1)}
+.sheet:has(#qrSheet){max-width:860px}

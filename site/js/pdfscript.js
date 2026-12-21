@@ -8,8 +8,10 @@ function loadPdfJs() {
   if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
   if (libP) return libP;
   libP = new Promise((res, rej) => {
-    const s = document.createElement('script'); s.src = new URL('../vendor/pdfjs/pdf.min.js', import.meta.url).href;
-    s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('../vendor/pdfjs/pdf.worker.min.js', import.meta.url).href; res(window.pdfjsLib); };
+    // the teleprompter file carries pdf.js inside itself (window.RDS_PDFJS gives blob addresses)
+    const emb = window.RDS_PDFJS?.();
+    const s = document.createElement('script'); s.src = emb ? emb.lib : new URL('../vendor/pdfjs/pdf.min.js', import.meta.url).href;
+    s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = emb ? emb.worker : new URL('../vendor/pdfjs/pdf.worker.min.js', import.meta.url).href; res(window.pdfjsLib); };
     s.onerror = () => { libP = null; rej(new Error('Não foi possível carregar o leitor de PDF. Abra o app com internet uma vez e tente de novo.')); };
     document.head.appendChild(s);
   });

@@ -17,10 +17,15 @@ Estrutura:
 - `netlify/functions/transcribe.mjs`: ponte privada com a OpenAI para transcrever áudio
 - `netlify.toml`: configuração do Netlify
 
-## Teleprompter (`/tp`)
+## Teleprompter (arquivo `teleprompter.html`)
 
-App separado, no mesmo site: `https://relatorio-set-mooverama.netlify.app/tp/`. Não pede login nem código de acesso.
+Software separado, entregue como **um único arquivo** (`site/downloads/teleprompter.html`): o operador abre no Chrome com dois cliques, sem entrar em site nenhum e sem login. Tudo vai dentro do arquivo (leitor de .docx/.pdf, leitor de QR code). O Relatório tem o link "Baixar o arquivo do Teleprompter" em **Ativar Teleprompter**.
 
-- **Sozinho:** abre roteiros `.docx`/`.pdf` ou texto colado, salvos no navegador daquele computador. Tem espelho, girar, fonte, velocidade, segundo monitor (Chrome/Edge) com controle remoto no notebook, e pedal/controle Bluetooth.
-- **Com o Relatório de Set:** no projeto, **Ativar Teleprompter** e digitar o código de 6 dígitos que aparece no TP. Os textos do projeto vão ao vivo para o TP; ajustes feitos de qualquer lado aparecem no outro (no Relatório, entram como "alterado no set", com Desfazer). O TP segue a cena aberta no Relatório quando o texto está parado.
-- **Conexão:** WebRTC direto entre os navegadores (rede local ou hotspot). Só o pareamento passa pela função `netlify/functions/tp-signal.mjs` (Netlify Blobs, entradas expiram em 10 min, nenhum texto do roteiro passa por ela). Por isso o `package.json` na raiz tem `@netlify/blobs`; o site em si continua sem build.
+- **Sozinho:** roteiros `.docx`/`.pdf` ou texto colado, salvos no navegador daquele computador. Espelho, girar, fonte, velocidade, segundo monitor (Chrome/Edge) com controle remoto no notebook, pedal/controle Bluetooth.
+- **Com o Relatório de Set:** textos ao vivo nos dois sentidos (no Relatório os ajustes entram como "alterado no set", com Desfazer); o TP segue a cena aberta quando o texto está parado.
+- **Pareamento, duas formas:**
+  - *Com internet:* código de 6 dígitos. Só o "aperto de mão" passa pela função `netlify/functions/tp-signal.mjs` (Netlify Blobs, expira em 10 min, nenhum texto passa por ela). Por isso o `package.json` na raiz tem `@netlify/blobs`.
+  - *Sem internet:* QR code. O TP mostra um QR, o celular lê; o celular mostra outro, a webcam do TP lê. Sem servidor nenhum. Se a conexão cair, refaz os QR codes.
+- Depois de pareados, os dados vão direto entre os navegadores (WebRTC) pela rede local/hotspot.
+- **Código-fonte:** `tp-src/` (usa os módulos de `site/js/`). Para gerar o arquivo: `npm i -g esbuild` e `node tp-src/build.mjs`.
+- Bibliotecas dentro do arquivo: pdf.js (Apache 2.0), jsQR (Apache 2.0), qrcode-generator (MIT) — licenças em `site/vendor/`.

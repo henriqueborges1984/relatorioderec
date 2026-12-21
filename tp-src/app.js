@@ -1,10 +1,11 @@
 // Teleprompter app. Works on its own (scripts in .docx/.pdf or pasted text, kept on this computer)
 // and, when paired with the Relatório de Set, receives the project's texts live and sends text adjustments back.
-import { TpLink, newCode } from '../js/tplink.js';
-import { parseDocx } from '../js/docx.js';
-import { parsePdf } from '../js/pdfscript.js';
-import { esc, toast, uid } from '../js/util.js';
-import { tpPrefs } from '../js/teleprompter.js';
+import { TpLink, newCode } from '../site/js/tplink.js';
+import { parseDocx } from '../site/js/docx.js';
+import { parsePdf } from '../site/js/pdfscript.js';
+import { esc, toast, uid } from '../site/js/util.js';
+import { tpPrefs } from '../site/js/teleprompter.js';
+import { qrSvg, scanQR } from '../site/js/qr.js';
 import { present, presenter } from './present.js';
 
 const LS = {
@@ -26,10 +27,22 @@ const saveScripts = () => LS.set('tp-scripts', S.scripts);
 const kOf = t => `${t.v}|${t.c}|${t.s || ''}`;
 
 /* ---------- link with the Relatório ---------- */
-const link = new TpLink('host', {
-  onStatus: (st, detail) => { const was = S.status; S.status = st; S.detail = detail; if (st === 'connected') { link.send({ type: 'hello', from: 'tp' }); flushOutbox(); if (was !== 'connected') toast('Conectado ao Relatório de Set.'); } paintStatus(); },
-  onMessage: m => { if (m.type === 'project') onProject(m.proj); else if (m.type === 'follow') onFollow(m.t); },
-});
+// two ways in: the 6-digit code (needs internet once) or QR codes (no internet at all)
+const onMessage = m => { if (m.type === 'project') onProject(m.proj); else if (m.type === 'follow') onFollow(m.t); };
+const link = new TpLink('host', { onStatus: (st, d) => linkStatus('code', st, d), onMessage });
+const qlink = new TpLink('host', { onStatus: (st, d) => linkStatus('qr', st, d), onMessage });
+const out = () => (qlink.connected ? qlink : link);
+function linkStatus(via, st, detail) {
+  const was = S.status;
+  if (via === 'qr') {
+    if (st === 'connected') { link.stop(true); S.via = 'qr'; }
+    else if (st === 'off' && S.via === 'qr') { S.via = null; toast(detail || 'Conexão por QR code perdida.', 6000); link.start(S.code); return; }
+    else return; // QR pairing in progress: the sheet shows its own steps
+  } else { if (qlink.connected) return; S.via = st === 'connected' ? 'code' : null; }
+  S.status = st; S.detail = detail === 'qr' ? '' : detail;
+  if (st === 'connected') { out().send({ type: 'hello', from: 'tp' }); flushOutbox(); if (was !== 'connected') toast('Conectado ao Relatório de Set.'); if ($('#qrSheet')) closeSheet(); }
+  paintStatus();
+}
 
 function onProject(proj) {
   const now = Date.now();
@@ -66,13 +79,13 @@ function queueEdit(t, idx, text) {
   clearTimeout(sendT.get(k));
   sendT.set(k, setTimeout(() => {
     const msg = { type: 'edit', t, idx, text };
-    if (!link.send(msg)) { S.outbox[k] = msg; LS.set('tp-outbox', S.outbox); paintStatus(); }
+    if (!out().send(msg)) { S.outbox[k] = msg; LS.set('tp-outbox', S.outbox); paintStatus(); }
     else { delete S.outbox[k]; LS.set('tp-outbox', S.outbox); }
   }, 350));
 }
 function flushOutbox() {
   const all = Object.entries(S.outbox); if (!all.length) return;
-  for (const [k, m] of all) if (link.send(m)) delete S.outbox[k];
+  for (const [k, m] of all) if (out().send(m)) delete S.outbox[k];
   LS.set('tp-outbox', S.outbox); toast(`${all.length} ajuste${all.length > 1 ? 's enviados' : ' enviado'} ao Relatório.`);
 }
 
@@ -146,7 +159,7 @@ function renderHome() {
         <div class="eyebrow">Código para conectar</div>
         <div class="code mono">${esc(S.code.slice(0, 3))} ${esc(S.code.slice(3))}</div>
         <p class="muted" style="margin:4px 0 10px">No Relatório de Set, abra o projeto, toque em <b>Ativar Teleprompter</b> e digite este código. Os dois aparelhos precisam de internet só para se encontrar (o hotspot do celular serve). Depois, os textos passam direto pela rede.</p>
-        <button class="btn sm" data-act="new-code">Gerar outro código</button>
+        <div class="row"><button class="btn sm" data-act="new-code">Gerar outro código</button><button class="btn sm primary" data-act="qr">Sem internet? Conectar por QR code</button></div>
       </div>
       ${live ? `<div class="eyebrow" style="margin-top:6px">${S.status === 'connected' ? 'Do Relatório de Set' : 'Último projeto recebido (sem conexão)'} · ${esc(live.nome)}</div>
         <div class="card-list">${liveList.map(x => `<button class="pcard" data-act="open-live" data-sel="${esc(x.sel)}"><span class="eyebrow">${esc(x.eyebrow)}</span><span class="t" style="font-size:18px">${esc(x.t)}</span><span class="s">${esc(x.s)}</span></button>`).join('') || '<div class="muted">O projeto ainda não tem roteiros.</div>'}</div>` : ''}
@@ -240,8 +253,28 @@ function splitPasted(txt) {
   }
   return out.map(b => ({ ...b, text: b.text.trim() })).filter(b => b.text || out.length === 1);
 }
+/* ---------- QR pairing (no internet): offer here → phone reads it → phone shows the answer → webcam reads it ---------- */
+let qrStop = null;
+async function openQrSheet() {
+  openSheet(`<div id="qrSheet" class="stack"><h3>Conectar por QR code</h3>
+    <div class="qrgrid"><div class="stack"><div class="eyebrow">1 · No Relatório de Set</div><p class="muted" style="margin:0">No celular, abra o projeto → <b>Ativar Teleprompter</b> → <b>Ler QR code</b>, e aponte para este código.</p><div class="qrbox" id="qrOffer"><span class="muted">Gerando…</span></div></div>
+    <div class="stack"><div class="eyebrow">2 · Resposta do celular</div><p class="muted" style="margin:0">O celular vai mostrar outro QR code. Mostre-o para a <b>webcam</b> deste computador.</p><video id="qrCam" class="qrcam" playsinline muted></video><div class="muted" id="qrMsg" style="font-size:13px"></div></div></div>
+    <details><summary class="muted">Sem câmera? Trocar por texto</summary><div class="stack" style="margin-top:8px"><label class="muted" for="qrOfferTxt">Texto deste computador (envie para o celular):</label><textarea class="inp mono" id="qrOfferTxt" rows="3" readonly></textarea><label class="muted" for="qrAnsTxt">Cole a resposta do celular:</label><textarea class="inp mono" id="qrAnsTxt" rows="3"></textarea><div><button class="btn sm" data-act="qr-paste">Conectar com o texto</button></div></div></details>
+    <div><button class="btn" data-act="sheet-close">Cancelar</button></div></div>`);
+  try {
+    const offer = await qlink.makeOffer();
+    if (!$('#qrSheet')) return;
+    $('#qrOffer').innerHTML = qrSvg(offer); $('#qrOfferTxt').value = offer;
+    try { qrStop = await scanQR($('#qrCam'), txt => { if (!/^TP1\|a\|/.test(txt)) return false; acceptQr(txt); return true; }, { facing: 'user' }); const m = $('#qrMsg'); if (m && !m.textContent) m.textContent = 'Câmera ligada, procurando o QR code…'; }
+    catch (e) { $('#qrMsg').textContent = e.message + ' Use a troca por texto abaixo.'; }
+  } catch (e) { $('#qrOffer').innerHTML = `<span class="muted">${esc(e.message || String(e))}</span>`; }
+}
+async function acceptQr(txt) {
+  try { $('#qrMsg') && ($('#qrMsg').textContent = 'Resposta lida. Conectando…'); await qlink.acceptAnswer(txt); setTimeout(() => { if (!qlink.connected && $('#qrMsg')) $('#qrMsg').textContent = 'Não conectou. Os dois estão na mesma rede (Wi-Fi ou hotspot)? Feche e tente de novo.'; }, 8000); }
+  catch (e) { toast(e.message, 6000); }
+}
 function openSheet(html) { $('#sheetRoot').innerHTML = `<div class="scrim" data-scrim="1"><div class="sheet" role="dialog">${html}</div></div>`; }
-const closeSheet = () => { $('#sheetRoot').innerHTML = ''; };
+const closeSheet = () => { if (qrStop) { qrStop(); qrStop = null; } if ($('#qrSheet') && !qlink.connected) qlink.stop(true); $('#sheetRoot').innerHTML = ''; };
 
 /* ---------- events ---------- */
 document.addEventListener('click', async e => {
@@ -260,6 +293,8 @@ document.addEventListener('click', async e => {
   else if (k === 'paste') { openSheet(`<h3>Colar texto</h3><div class="field"><label for="pnome">Nome</label><input class="inp" id="pnome" placeholder="Ex.: Institucional – fala do CEO"></div><div class="field"><label for="ptxt">Texto</label><textarea class="inp" id="ptxt" rows="10" placeholder="Cole aqui. Linhas começando com &quot;CENA 1&quot;, &quot;CENA 2&quot;… viram blocos separados."></textarea></div><div class="row"><button class="btn primary" data-act="paste-ok">Criar roteiro</button><button class="btn" data-act="sheet-close">Cancelar</button></div>`); setTimeout(() => $('#ptxt')?.focus(), 50); }
   else if (k === 'paste-ok') { const txt = $('#ptxt').value; if (!txt.trim()) return toast('Cole um texto primeiro.'); const s = { id: uid(), nome: $('#pnome').value.trim() || 'Texto colado', origem: 'colado', blocks: splitPasted(txt), atualizadoEm: new Date().toISOString() }; S.scripts.push(s); saveScripts(); closeSheet(); S.src = { kind: 'local', id: s.id }; S.view = 'edit'; render(); }
   else if (k === 'sheet-close') closeSheet();
+  else if (k === 'qr') openQrSheet();
+  else if (k === 'qr-paste') { const t = $('#qrAnsTxt').value.trim(); if (t) acceptQr(t); }
   else if (k === 'add-blk') { const s = S.scripts.find(x => x.id === S.src.id); s.blocks.push({ id: uid(), label: `BLOCO ${s.blocks.length + 1}`, text: '' }); touchScript(s); renderEdit(); $$('#blks textarea').at(-1)?.focus(); }
   else if (k === 'del-blk') { const s = S.scripts.find(x => x.id === S.src.id); s.blocks = s.blocks.filter(x => x.id !== b.closest('.blk').dataset.key); touchScript(s); renderEdit(); presentSoon(); }
 });
@@ -284,6 +319,7 @@ let saveT = 0;
 function touchScript(s) { s.atualizadoEm = new Date().toISOString(); clearTimeout(saveT); saveT = setTimeout(saveScripts, 300); }
 addEventListener('pagehide', saveScripts);
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-render();
-link.start(S.code);
+export function startApp() {
+  render();
+  link.start(S.code);
+}

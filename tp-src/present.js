@@ -1,10 +1,10 @@
 // Shows the prompter: on the second monitor (own window, this one becomes the remote) or full screen here.
-import { openPrompter, tpPrefs } from '../js/teleprompter.js';
-import { esc, toast } from '../js/util.js';
+import { openPrompter, tpPrefs } from '../site/js/teleprompter.js';
+import { esc, toast } from '../site/js/util.js';
 
 const $ = s => document.querySelector(s);
 const W = { win: null, pending: null, st: null, title: '', watch: 0, local: null, onEnd: null };
-const send = msg => { try { W.win?.postMessage({ rdsTp: 1, ...msg }, location.origin); } catch {} };
+const send = msg => { try { W.win?.postMessage({ rdsTp: 1, ...msg }, '*'); } catch {} }; // a file opened from disk has no origin to name
 
 /** Returns a controller: { update(blocks), jumpKey(key), isOpen(), isPlaying(), close() } */
 export async function present(blocks, { title = '', start = 0, onEnd = null } = {}) {
@@ -34,7 +34,7 @@ async function openOnSecondScreen(blocks, title, start) {
   const others = sd.screens.filter(x => x !== sd.currentScreen); if (!others.length) return false;
   const tgt = others.find(x => !x.isInternal) || others[0];
   const feat = `popup=1,left=${tgt.availLeft},top=${tgt.availTop},width=${tgt.availWidth},height=${tgt.availHeight}`;
-  const w = window.open('screen.html', 'rds-teleprompter', feat);
+  const w = window.open(location.href.split('#')[0] + '#screen', 'rds-teleprompter', feat);
   if (!w) { toast('O navegador bloqueou a janela do teleprompter. Clique de novo em Apresentar ou permita pop-ups deste site.', 6000); return true; }
   try { w.moveTo(tgt.availLeft, tgt.availTop); w.resizeTo(tgt.availWidth, tgt.availHeight); } catch {}
   W.win = w; W.title = title; W.st = null; W.pending = { type: 'open', blocks, title, start };
@@ -44,7 +44,7 @@ async function openOnSecondScreen(blocks, title, start) {
   return true;
 }
 window.addEventListener('message', e => {
-  if (e.origin !== location.origin || !e.data?.rdsTp || e.source !== W.win) return;
+  if (!e.data?.rdsTp || !W.win || e.source !== W.win) return;
   const d = e.data;
   if (d.type === 'ready' && W.pending) send(W.pending);
   else if (d.type === 'state') { W.st = d.st; paintRemote(); }

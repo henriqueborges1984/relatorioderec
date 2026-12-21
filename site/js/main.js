@@ -10,6 +10,7 @@ import { callSheetHtml, diariaReportHtml, projectReportHtml, callSheetPdf, diari
 import CONFIG from './config.js';
 import { merge3, comparable } from './merge.js';
 import { TpLink } from './tplink.js';
+import { qrSvg, scanQR } from './qr.js';
 
 /* ============================== state ============================== */
 const S = {
@@ -518,7 +519,7 @@ function renderDock() {
 }
 
 /* ============================== sheets ============================== */
-const sheet = { open(html, onClose) { this.onClose = onClose; document.body.style.overflow = 'hidden'; $('#sheetRoot').innerHTML = `<div class="scrim" data-scrim="1"><div class="sheet" role="dialog">${html}</div></div>`; }, close() { const f = this.onClose; this.onClose = null; $('#sheetRoot').innerHTML = ''; document.body.style.overflow = ''; f && f(); if (S.renderPending) setTimeout(renderSoon, 50); }, get isOpen() { return !!$('#sheetRoot').innerHTML; } };
+const sheet = { open(html, onClose) { this.onClose = onClose; document.body.style.overflow = 'hidden'; $('#sheetRoot').innerHTML = `<div class="scrim" data-scrim="1"><div class="sheet" role="dialog">${html}</div></div>`; }, close() { tpCamOff(); const f = this.onClose; this.onClose = null; $('#sheetRoot').innerHTML = ''; document.body.style.overflow = ''; f && f(); if (S.renderPending) setTimeout(renderSoon, 50); }, get isOpen() { return !!$('#sheetRoot').innerHTML; } };
 
 function targetOptions(p, sel, scopeVideo) {
   const d = S.view === 'diaria' ? Dd() : null;
@@ -836,7 +837,8 @@ function renderSoon() {
 document.addEventListener('focusout', () => setTimeout(() => { if (S.renderPending) renderSoon(); }, 300));
 
 /* ---------- link with the Teleprompter app (separate app at /tp, direct connection over the local network) ---------- */
-const TP_URL = new URL('../tp/', document.baseURI).href;
+const TP_FILE = new URL('downloads/teleprompter.html', document.baseURI).href;
+let tpCamStop = null;
 const TP = { link: null, pid: null, code: '', status: 'off', detail: '', lastFollow: '' };
 const tpSaved = () => { try { return JSON.parse(localStorage.getItem('rds-tp-link') || 'null'); } catch { return null; } };
 function tpSnapshot(p) {
@@ -868,14 +870,44 @@ function tpOnMessage(m) {
     renderSoon();
   }
 }
-function tpStart(pid, code) {
+function tpNewLink(pid, code) {
   TP.link?.stop(true); TP.pid = pid; TP.code = code; TP.lastFollow = '';
-  try { localStorage.setItem('rds-tp-link', JSON.stringify({ pid, code })); } catch {}
+  try { if (code) localStorage.setItem('rds-tp-link', JSON.stringify({ pid, code })); else localStorage.removeItem('rds-tp-link'); } catch {}
   TP.link = new TpLink('guest', {
-    onStatus: (st, detail) => { const was = TP.status; TP.status = st; TP.detail = detail; if (st === 'connected') { TP.link.send({ type: 'hello', from: 'relatorio' }); tpPush(); if (was !== 'connected') toast('Teleprompter conectado.'); } tpRefreshUi(); },
+    onStatus: (st, detail) => {
+      const was = TP.status; TP.status = st; TP.detail = detail === 'qr' ? '' : detail;
+      if (st === 'connected') { TP.link.send({ type: 'hello', from: 'relatorio' }); tpPush(); if (was !== 'connected') toast('Teleprompter conectado.'); if ($('#tpQr')) { tpCamOff(); sheet.close(); render(); } }
+      tpRefreshUi();
+    },
     onMessage: tpOnMessage,
   });
-  TP.link.start(code);
+  return TP.link;
+}
+function tpStart(pid, code) { tpNewLink(pid, code).start(code); }
+function tpCamOff() { if (tpCamStop) { tpCamStop(); tpCamStop = null; } }
+// QR pairing (no internet): read the teleprompter's QR, show ours back
+async function tpQrOpen(p) {
+  sheet.open(`<div id="tpQr" class="stack"><h3>Ler QR code do teleprompter</h3>
+    <p class="muted" style="margin:0">Aponte a câmera para o QR code que aparece no computador do teleprompter (botão "Sem internet? Conectar por QR code").</p>
+    <video id="tpCam" playsinline muted style="width:100%;max-height:50vh;background:#111;border-radius:10px;object-fit:cover"></video>
+    <div class="muted" id="tpQrMsg" style="font-size:13px"></div>
+    <details><summary class="muted">Sem câmera? Colar o texto do teleprompter</summary><div class="stack" style="margin-top:8px"><textarea class="inp mono" id="tpOfferTxt" rows="3"></textarea><div><button class="btn sm" data-act="tp-qr-paste">Usar este texto</button></div></div></details>
+    <div><button class="btn" data-act="tp-qr-cancel">Cancelar</button></div></div>`);
+  try { tpCamStop = await scanQR($('#tpCam'), txt => { if (!/^TP1\|o\|/.test(txt)) return false; tpQrAnswer(p, txt); return true; }); const m = $('#tpQrMsg'); if (m && !m.textContent) m.textContent = 'Procurando o QR code…'; }
+  catch (e) { const m = $('#tpQrMsg'); if (m) m.textContent = e.message + ' Use o texto abaixo.'; }
+}
+async function tpQrAnswer(p, offer) {
+  tpCamOff();
+  try {
+    const ans = await tpNewLink(p.id, '').answerOffer(offer);
+    const box = $('#tpQr'); if (!box) return;
+    box.innerHTML = `<h3>Mostre para a webcam do teleprompter</h3>
+      <p class="muted" style="margin:0">Segure o celular na frente da webcam do computador do teleprompter até aparecer "Teleprompter conectado".</p>
+      <div style="background:#fff;border-radius:10px;padding:8px;max-width:420px;width:100%;margin:0 auto">${qrSvg(ans)}</div>
+      <details><summary class="muted">Sem câmera lá? Texto para colar no teleprompter</summary><textarea class="inp mono" rows="3" readonly style="margin-top:8px">${esc(ans)}</textarea></details>
+      <div><button class="btn" data-act="tp-qr-cancel">Cancelar</button></div>`;
+    tpRefreshUi();
+  } catch (e) { toast(e.message || String(e), 6000); const m = $('#tpQrMsg'); if (m) m.textContent = e.message || String(e); }
 }
 function tpStop() { TP.link?.stop(); TP.link = null; TP.pid = null; TP.status = 'off'; try { localStorage.removeItem('rds-tp-link'); } catch {} tpRefreshUi(); }
 function tpChip() {
@@ -891,16 +923,21 @@ function tpRefreshUi() {
 function tpSheetHtml() {
   const p = P(); const linked = TP.pid && S.projetos.find(x => x.id === TP.pid);
   if (!TP.pid) return `<div id="tpSheet" class="stack"><h3>Ativar Teleprompter</h3>
-    <p class="muted" style="margin:0">No computador do teleprompter, abra <b>${esc(TP_URL.replace(/^https?:\/\//, ''))}</b> no Chrome. Ele mostra um código de 6 dígitos. Digite aqui:</p>
+    <p class="muted" style="margin:0">No computador do teleprompter, abra o arquivo <b>teleprompter.html</b> no Chrome. <a href="${esc(TP_FILE)}" download="teleprompter.html">Baixar o arquivo do Teleprompter</a> (mande para o operador; ele não precisa entrar neste site).</p>
+    <div class="eyebrow" style="margin-top:4px">Com internet: código</div>
+    <p class="muted" style="margin:0">Digite o código de 6 dígitos que aparece no teleprompter:</p>
     <input class="inp mono" id="tpCode" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="000000" style="font-size:28px;letter-spacing:.3em;text-align:center">
     <p class="muted" style="margin:0;font-size:13px">Os dois precisam de internet só para se encontrar (o hotspot do celular serve). Depois, os textos passam direto pela rede e a conexão continua mesmo sem internet.</p>
-    <div class="row"><button class="btn primary" data-act="tp-connect">Conectar${p ? ` · ${esc(projName(p))}` : ''}</button><button class="btn" data-act="sheet-close">Cancelar</button></div></div>`;
+    <div class="row"><button class="btn primary" data-act="tp-connect">Conectar${p ? ` · ${esc(projName(p))}` : ''}</button></div>
+    <div class="eyebrow" style="margin-top:8px">Sem internet: QR code</div>
+    <p class="muted" style="margin:0;font-size:13px">Os dois na mesma rede (Wi-Fi ou hotspot, mesmo sem internet). Você lê o QR code do teleprompter com a câmera e depois mostra o QR code daqui para a webcam de lá.</p>
+    <div class="row"><button class="btn" data-act="tp-qr">Ler QR code do teleprompter</button><button class="btn" data-act="sheet-close">Cancelar</button></div></div>`;
   const msg = { connected: 'Conectado. Os textos deste projeto vão para o teleprompter, e os ajustes feitos lá voltam para cá.', connecting: 'Procurando o teleprompter…', waiting: 'Procurando o teleprompter…', off: 'Desligado.' }[TP.status] || '';
   return `<div id="tpSheet" class="stack"><h3>Teleprompter</h3>
-    <div><span class="eyebrow">Projeto</span><div><b>${esc(linked ? projName(linked) : '—')}</b> · código <span class="mono">${esc(TP.code)}</span></div></div>
+    <div><span class="eyebrow">Projeto</span><div><b>${esc(linked ? projName(linked) : '—')}</b> · ${TP.code ? `código <span class="mono">${esc(TP.code)}</span>` : 'por QR code'}</div></div>
     <div class="${TP.status === 'connected' ? '' : 'muted'}">${esc(msg)}${TP.detail && TP.status !== 'connected' ? `<br><span style="font-size:13px">${esc(TP.detail)}</span>` : ''}</div>
     <p class="muted" style="margin:0;font-size:13px">Ao abrir uma cena aqui, o teleprompter pula para ela (se o operador deixar "Seguir o Relatório" ligado e o texto estiver parado).</p>
-    <div class="row">${p && p.id !== TP.pid ? `<button class="btn" data-act="tp-switch">Usar este projeto</button>` : ''}<button class="btn danger" data-act="tp-stop">Desconectar</button><button class="btn" data-act="sheet-close">Fechar</button></div></div>`;
+    <div class="row">${p && p.id !== TP.pid ? `<button class="btn" data-act="tp-switch">Usar este projeto</button>` : ''}${TP.status !== 'connected' && !TP.code ? `<button class="btn primary" data-act="tp-qr">Ler QR code de novo</button>` : ''}<button class="btn danger" data-act="tp-stop">Desconectar</button><button class="btn" data-act="sheet-close">Fechar</button></div></div>`;
 }
 { const sv = tpSaved(); if (sv?.pid && sv?.code) setTimeout(() => { if (S.projetos.some(x => x.id === sv.pid)) tpStart(sv.pid, sv.code); }, 1500); }
 async function syncData(p, interactive = false) {
@@ -1062,6 +1099,9 @@ document.addEventListener('click', async e => {
     case 'del-project-yes': { S.projetos = S.projetos.filter(x => x.id !== p.id); await store.delProject(p.id); go(''); toast('Projeto excluído deste aparelho.'); break; }
     case 'tp-open': sheet.open(tpSheetHtml()); setTimeout(() => $('#tpCode')?.focus(), 50); break;
     case 'tp-connect': { const code = ($('#tpCode')?.value || '').replace(/\D/g, ''); if (code.length !== 6) { toast('Digite os 6 dígitos que aparecem no teleprompter.'); break; } tpStart(p.id, code); sheet.close(); render(); break; }
+    case 'tp-qr': { const pp = p || S.projetos.find(x => x.id === TP.pid); if (pp) tpQrOpen(pp); break; }
+    case 'tp-qr-paste': { const t = ($('#tpOfferTxt')?.value || '').trim(); if (t) tpQrAnswer(p || S.projetos.find(x => x.id === TP.pid), t); break; }
+    case 'tp-qr-cancel': tpCamOff(); if (TP.link && !TP.link.connected && !TP.code) tpStop(); sheet.close(); render(); break;
     case 'tp-stop': tpStop(); sheet.close(); render(); break;
     case 'tp-switch': { TP.pid = p.id; try { localStorage.setItem('rds-tp-link', JSON.stringify({ pid: p.id, code: TP.code })); } catch {} tpPush(); TP.lastFollow = ''; sheet.close(); render(); toast('Teleprompter agora com este projeto.'); break; }
     case 'del-video-yes': {
