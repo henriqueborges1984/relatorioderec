@@ -331,3 +331,5 @@ details.fold.panel>summary{padding:2px 0}
 .subscr{display:flex;flex-direction:column;gap:4px;margin-bottom:6px;font-size:13px;white-space:pre-wrap}
 .subscr .lbl{display:block;font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);white-space:normal}
 .subscript textarea{min-height:56px}
+.scr{white-space:pre-wrap;font-size:13px;margin-bottom:6px;color:var(--ink)}
+.scr .lbl{display:block;font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);white-space:normal}

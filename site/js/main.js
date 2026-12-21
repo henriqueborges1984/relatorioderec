@@ -6,7 +6,7 @@ import { newProject, newDiaria, projName, videoName, videoCode, videoColor, unit
 import { VoiceRecorder, SR, PROB, parseCenaRef, parseVideoRef, parseArquivo, saysValendo, saysRefazer, saysDialogo, aiConfigured, transcribeBlob, getPasscode, setPasscode, spokenPunctuation } from './voice.js';
 import { processPhoto, videoPoster, VideoRecorder, extFor } from './media.js';
 import * as drive from './drive.js';
-import { callSheetHtml, diariaReportHtml, projectReportHtml, callSheetPdf, diariaReportPdf, projectReportPdf, diariaText, mapsUrl, videoReportHtml, videoReportPdf, fmtFormato, downloadUrl, callSheetDocx, diariaReportDocx, projectReportDocx, videoReportDocx } from './reports.js';
+import { callSheetHtml, diariaReportHtml, projectReportHtml, callSheetPdf, diariaReportPdf, projectReportPdf, diariaText, mapsUrl, videoReportHtml, videoReportPdf, fmtFormato, downloadUrl, callSheetDocx, diariaReportDocx, projectReportDocx, videoReportDocx, repOpts } from './reports.js';
 import CONFIG from './config.js';
 import { merge3, comparable } from './merge.js';
 
@@ -393,6 +393,7 @@ function diariaRelatorio(p, d) {
   const audio = n => n.audioId ? ` <button class="btn sm ghost" data-act="play" data-a="${n.audioId}">${IC.play}ouvir</button>` : '';
   return `<div class="seg" role="tablist"><button role="tab" aria-selected="${S.repKind === 'relatorio'}" data-act="repkind" data-v="relatorio">Relatório da diária</button><button role="tab" aria-selected="${S.repKind === 'ordem'}" data-act="repkind" data-v="ordem">Ordem do dia</button></div>
     <div class="row"><button class="btn primary" data-act="${S.repKind === 'ordem' ? 'pdf-ordem' : 'pdf-rel'}">${IC.down}Baixar PDF</button><button class="btn" data-act="${S.repKind === 'ordem' ? 'docx-ordem' : 'docx-rel'}">${IC.doc}Word (.docx)</button>${navigator.canShare ? `<button class="btn" data-act="${S.repKind === 'ordem' ? 'share-ordem' : 'share-rel'}">${IC.share}Enviar PDF</button>` : ''}${S.repKind === 'relatorio' ? `<button class="btn" data-act="copy-text">Copiar texto</button>` : ''}${drive.driveConfigured() ? `<button class="btn" data-act="sync">${IC.drive}Salvar no Drive</button>` : ''}</div>
+    ${S.repKind === 'ordem' ? '' : `<div class="row">${incOrigToggle()}</div>`}
     ${S.repKind === 'ordem' ? callSheetHtml(p, d) : diariaReportHtml(p, d, { media, audio })}`;
 }
 
@@ -403,11 +404,12 @@ function renderProjectReport() {
   const media = m => m.thumb ? `<a ${m.driveLink ? `href="${esc(downloadUrl(m))}" target="_blank" rel="noopener" title="Baixar do Drive"` : `href="#" data-act="media-view" data-m="${m.id}"`}><img src="${m.thumb}" alt="">${m.driveId ? '<span class="dl">⬇ Baixar</span>' : ''}${fmtDate(ymdOf(m.criadaEm)).slice(0, 5)} ${hhmm(m.criadaEm)}</a>` : '';
   app().innerHTML = `<section class="stack">
     <div class="row"><button class="btn primary" data-act="pdf-proj">${IC.down}Baixar PDF</button><button class="btn" data-act="docx-proj">${IC.doc}Word (.docx)</button>${navigator.canShare ? `<button class="btn" data-act="share-proj">${IC.share}Enviar PDF</button>` : ''}${drive.driveConfigured() ? `<button class="btn" data-act="sync">${IC.drive}Salvar no Drive</button>` : ''}</div>
-    <label class="row" style="gap:8px;font-size:14px"><input type="checkbox" id="hideEmpty" ${S.hideEmpty ? 'checked' : ''}> Ocultar cenas sem marcação</label>
+    <div class="row" style="gap:6px 18px"><div class="row" style="gap:6px 18px"><label class="row" style="gap:8px;font-size:14px"><input type="checkbox" id="hideEmpty" ${S.hideEmpty ? 'checked' : ''}> Ocultar cenas sem marcação</label>${incOrigToggle()}</div>${incOrigToggle()}</div>
     ${projectReportHtml(p, { hideEmpty: S.hideEmpty, media, audio: n => n.audioId ? ` <button class="btn sm ghost" data-act="play" data-a="${n.audioId}">${IC.play}ouvir</button>` : '' })}
   </section>`;
 }
 
+function incOrigToggle() { repOpts.incOrig = !!prefs.get('incOrig'); return `<label class="row" style="gap:8px;font-size:14px" title="Quando o texto foi alterado no set, o relatório mostra também o texto original da agência"><input type="checkbox" id="incOrig" ${repOpts.incOrig ? 'checked' : ''}> Incluir texto original</label>`; }
 /* ---------- video report ---------- */
 function renderVideoReport() {
   const p = P(), v = V(); if (!p || !v) return go(p ? 'p-' + p.id : 'inicio');
@@ -415,7 +417,7 @@ function renderVideoReport() {
   const media = m => m.thumb ? `<a ${m.driveLink ? `href="${esc(downloadUrl(m))}" target="_blank" rel="noopener" title="Baixar do Drive"` : `href="#" data-act="media-view" data-m="${m.id}"`}><img src="${m.thumb}" alt="">${m.driveId ? '<span class="dl">⬇ Baixar</span>' : ''}${hhmm(m.criadaEm)}${m.legenda ? ' · ' + esc(m.legenda) : ''}</a>` : '';
   app().innerHTML = `<section class="stack">
     <div class="row"><button class="btn primary" data-act="pdf-video">${IC.down}Baixar PDF</button><button class="btn" data-act="docx-video">${IC.doc}Word (.docx)</button>${navigator.canShare ? `<button class="btn" data-act="share-video">${IC.share}Enviar PDF</button>` : ''}${drive.driveConfigured() ? `<button class="btn" data-act="sync">${IC.drive}Salvar no Drive</button>` : ''}</div>
-    <label class="row" style="gap:8px;font-size:14px"><input type="checkbox" id="hideEmpty" ${S.hideEmpty ? 'checked' : ''}> Ocultar cenas sem marcação</label>
+    <div class="row" style="gap:6px 18px"><div class="row" style="gap:6px 18px"><label class="row" style="gap:8px;font-size:14px"><input type="checkbox" id="hideEmpty" ${S.hideEmpty ? 'checked' : ''}> Ocultar cenas sem marcação</label>${incOrigToggle()}</div>${incOrigToggle()}</div>
     ${videoReportHtml(p, v, { hideEmpty: S.hideEmpty, media, audio: n => n.audioId ? ` <button class="btn sm ghost" data-act="play" data-a="${n.audioId}">${IC.play}ouvir</button>` : '' })}
   </section>`;
 }
@@ -439,7 +441,7 @@ function renderConfig() {
     </div>
     <div class="panel stack"><h3>Armazenamento neste aparelho</h3><div class="muted" style="font-size:13.5px" id="storeInfo">Calculando…</div>
       <div class="row"><button class="btn" data-act="free-space">Liberar espaço (mídias já enviadas ao Drive)</button><button class="btn" data-act="import-backup">${IC.upload}Importar backup</button></div></div>
-    <div class="muted" style="font-size:12px">Relatório de Set · versão 2.4</div>
+    <div class="muted" style="font-size:12px">Relatório de Set · versão 2.5</div>
   </section>`;
   if (navigator.storage?.estimate) navigator.storage.estimate().then(e => { const el = $('#storeInfo'); if (el) el.textContent = `Usando ${fmtBytes(e.usage || 0)} de ${fmtBytes(e.quota || 0)} disponíveis no navegador.`; }).catch(() => {});
 }
@@ -915,6 +917,7 @@ async function playAudio(btn, id) {
 }
 
 document.addEventListener('click', async e => {
+  repOpts.incOrig = !!prefs.get('incOrig');
   if (e.target.matches?.('[data-scrim]') && !recState?.phase?.match(/rec|salvando/) && !camRec) { if (recState?.phase === 'revisao') commitReview(); sheet.close(); render(); return; }
   const b = e.target.closest('[data-act]'); if (!b) return;
   const act = b.dataset.act; const p = P(); const d = Dd();
@@ -1081,6 +1084,7 @@ document.addEventListener('change', e => {
   const el = e.target; const p = P();
   if (el.id === 'prefAudio') { prefs.set('audio', el.checked); return; }
   if (el.id === 'hideEmpty') { S.hideEmpty = el.checked; render(); return; }
+  if (el.id === 'incOrig') { prefs.set('incOrig', el.checked); repOpts.incOrig = el.checked; render(); return; }
   if (el.id === 'pickHide') { S.pickHide = el.checked; openPicker(); return; }
   if (el.id === 'recTarget' && recState) { recState.target = parseTargetVal(el.value); recState.manual = true; return; }
   if (el.tagName === 'SELECT' && (el.dataset.peF === 'funcao' || el.dataset.eqF === 'funcao')) {

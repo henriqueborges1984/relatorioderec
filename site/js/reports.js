@@ -11,6 +11,34 @@ export const equipeSorted = (p, d) => d.equipe.map(e => ({ ...e, pessoa: p.pesso
 const notesOf = (u, dId) => dId ? u.notas.filter(n => !n.diariaId || n.diariaId === dId) : u.notas;
 export const fmtFormato = f => f ? [((ORIENTACOES.find(o => o[0] === f.orient) || [])[1]), f.res && f.res.replace('x', ' × ') + ' px', f.fps && f.fps + ' fps'].filter(Boolean).join(' · ') : '';
 const cenaOf = (p, t) => { const v = findVideo(p, t.v); return v ? v.cenas.find(c => c.id === t.c) : null; };
+// report option: also print the agency's original text when the text was changed on set
+export const repOpts = { incOrig: false };
+// script text of a scene as it goes to the report: the text adjusted on set, or the original when it was not changed
+function scriptParts(p, t) {
+  if (t.s) return null; const c = cenaOf(p, t); if (!c) return null;
+  const texto = [c.textoTxt || '', ...(c.complementos || []).map(x => x.textoTxt || '')].filter(x => x.trim()).join('\n\n');
+  const ch = scriptChange(p, t) || [];
+  return { texto, chT: ch.find(x => x.k === 'TEXTO'), chI: ch.find(x => x.k === 'IMAGEM') };
+}
+function scriptHtml(p, t) {
+  const sp = scriptParts(p, t); if (!sp) return '';
+  const block = ch => `<div class="chg"><span class="chg-tag">${ch.k} · alterado no set</span><div class="chg-new">${esc(ch.novo)}</div>${repOpts.incOrig ? `<div class="chg-lbl">Original da agência</div><div class="chg-orig">${esc(ch.orig)}</div>` : ''}</div>`;
+  let h = sp.chT ? block(sp.chT) : sp.texto ? `<div class="scr"><span class="lbl">Texto do roteiro</span>${esc(sp.texto)}</div>` : '';
+  if (sp.chI) h += block(sp.chI);
+  return h;
+}
+function scriptPdf(p, t, notes) {
+  const sp = scriptParts(p, t); if (!sp) return;
+  const block = ch => {
+    notes.push({ t: `${ch.k} · ALTERADO NO SET`, f: 'HB', s: 6.6, c: [122, 62, 177], bg: [240, 231, 248], bar: [122, 62, 177] });
+    notes.push({ t: ch.novo, f: 'H', s: 8.4, c: INK });
+    if (repOpts.incOrig) { notes.push({ t: 'ORIGINAL DA AGÊNCIA', f: 'HB', s: 6.2, c: MUTE }); notes.push({ t: ch.orig, f: 'HO', s: 7.6, c: MUTE }); }
+    notes.push({ t: '', raw: true });
+  };
+  if (sp.chT) block(sp.chT);
+  else if (sp.texto) { notes.push({ t: 'TEXTO DO ROTEIRO', f: 'HB', s: 6.2, c: MUTE }); notes.push({ t: sp.texto, f: 'H', s: 8.2, c: INK }); notes.push({ t: '', raw: true }); }
+  if (sp.chI) block(sp.chI);
+}
 // script text changed on set (only on the main scene, not on subcenas)
 function scriptChange(p, t) {
   if (t.s) return null; const c = cenaOf(p, t); if (!c || !c.original) return null;
@@ -53,7 +81,7 @@ function unitRow(p, t, o, extraFirst = '') {
   return `<tr class="${t.s ? 'rsub' : ''} ${hasMarks(u) ? '' : 'dim'}">${extraFirst}<td class="n"><span class="vtag" style="--vc:${videoColor(p, v)}">${esc(code)}</span>${esc(u.numero)}</td>
     <td>${pill(u.status)}<div>${stampsHtml(u)}</div></td>
     <td class="mono" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(arquivosText(u)) || '<span class="muted">—</span>'}${camCount(u) > 1 ? `<div class="muted" style="font-family:var(--f-body);font-size:11.5px">${camCount(u)} câmeras</div>` : ''}</td>
-    <td>${t.s && (u.descricao || u.textoSub) ? `<div class="subscr">${u.descricao ? `<div><span class="lbl">Descrição da cena</span>${esc(u.descricao)}</div>` : ''}${u.textoSub ? `<div><span class="lbl">Texto</span>${esc(u.textoSub)}</div>` : ''}</div>` : ''}${(scriptChange(p, t) || []).map(ch => `<div class="chg"><span class="chg-tag">${ch.k} · alterado no set</span><div class="chg-new">${esc(ch.novo)}</div><div class="chg-lbl">Original da agência</div><div class="chg-orig">${esc(ch.orig)}</div></div>`).join('')}${edNotes(u).map((e, i, all) => `<div class="ednote"><div class="lbl">Para o editor${all.length > 1 ? ' · ' + (i + 1) : ''}${e.criadaEm ? ' · ' + hhmm(e.criadaEm) : ''}</div>${esc(e.texto)}</div>`).join('')}${notes ? `<ul class="rn">${notes}</ul>` : ''}${meds.length ? `<div class="rthumbs">${meds.map(m => o.media ? o.media(m) : '').join('')}</div>` : ''}${!edNotes(u).length && !notes && !meds.length && !(t.s && (u.descricao || u.textoSub)) && !scriptChange(p, t) ? '<span class="muted">—</span>' : ''}</td></tr>`;
+    <td>${t.s && (u.descricao || u.textoSub) ? `<div class="subscr">${u.descricao ? `<div><span class="lbl">Descrição da cena</span>${esc(u.descricao)}</div>` : ''}${u.textoSub ? `<div><span class="lbl">Texto</span>${esc(u.textoSub)}</div>` : ''}</div>` : ''}${scriptHtml(p, t)}${edNotes(u).map((e, i, all) => `<div class="ednote"><div class="lbl">Para o editor${all.length > 1 ? ' · ' + (i + 1) : ''}${e.criadaEm ? ' · ' + hhmm(e.criadaEm) : ''}</div>${esc(e.texto)}</div>`).join('')}${notes ? `<ul class="rn">${notes}</ul>` : ''}${meds.length ? `<div class="rthumbs">${meds.map(m => o.media ? o.media(m) : '').join('')}</div>` : ''}${!edNotes(u).length && !notes && !meds.length && !(t.s && (u.descricao || u.textoSub)) && !scriptHtml(p, t) ? '<span class="muted">—</span>' : ''}</td></tr>`;
 }
 function headHtml(p, d, title) {
   const info = dayInfo(p, d); const eq = equipeSorted(p, info); const pt = planTimes(p, d); const mu = mapsUrl(info);
@@ -261,13 +289,7 @@ const unitPdfCells = (p, t, dId, withDate) => {
   if (t.s && u.descricao) { notes.push({ t: 'DESCRIÇÃO DA CENA', f: 'HB', s: 6.2, c: MUTE }); notes.push({ t: u.descricao, f: 'H', s: 8.2, c: INK }); }
   if (t.s && u.textoSub) { notes.push({ t: 'TEXTO', f: 'HB', s: 6.2, c: MUTE }); notes.push({ t: u.textoSub, f: 'H', s: 8.2, c: INK }); }
   if (t.s && (u.descricao || u.textoSub)) notes.push({ t: '', raw: true });
-  for (const ch of scriptChange(p, t) || []) {
-    notes.push({ t: `${ch.k} · ALTERADO NO SET`, f: 'HB', s: 6.6, c: [122, 62, 177], bg: [240, 231, 248], bar: [122, 62, 177] });
-    notes.push({ t: ch.novo, f: 'H', s: 8.4, c: INK });
-    notes.push({ t: 'ORIGINAL DA AGÊNCIA', f: 'HB', s: 6.2, c: MUTE });
-    notes.push({ t: ch.orig, f: 'HO', s: 7.6, c: MUTE });
-    notes.push({ t: '', raw: true });
-  }
+  scriptPdf(p, t, notes);
   const eds = edNotes(u);
   eds.forEach((e, i) => { const box = { bg: [227, 236, 248], bar: [45, 95, 168] }; if (i) notes.push({ t: '', raw: true, s: 4 }); notes.push({ t: `PARA O EDITOR${eds.length > 1 ? ' · ' + (i + 1) : ''}${e.criadaEm ? ' · ' + hhmm(e.criadaEm) : ''}`, f: 'HB', s: 6.8, c: [45, 95, 168], ...box }); notes.push({ t: e.texto.trim(), f: 'HB', c: [21, 23, 26], ...box }); });
   for (const n of notesOf(u, dId)) notes.push({ t: `${withDate ? fmtDate(ymdOf(n.criadaEm)).slice(0, 5) + ' ' : ''}${hhmm(n.criadaEm)}  ${n.texto || '(áudio sem transcrição)'}`, f: n.texto ? 'H' : 'HO', x: 7, dot: true });
