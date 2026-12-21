@@ -261,17 +261,44 @@ function prepFields(u, idp, applyBtn = true) {
   </div>`;
 }
 function scriptBlock(c) {
+  const undoN = (UNDO.get(c.id) || []).length;
+  const undoBtn = undoN ? `<button class="btn sm" data-act="script-undo" title="Volta o texto para como estava antes da última alteração">${IC.back}Desfazer</button>` : '';
   if (S.editScript === c.id) {
     return `<div class="stack" style="gap:8px;border:1.5px solid var(--focus);border-radius:8px;padding:10px">
-      <div class="field"><label for="se-img-${c.id}">IMAGEM</label><textarea class="inp" id="se-img-${c.id}" rows="4">${esc(c.imagemTxt || '')}</textarea></div>
-      <div class="field"><label for="se-txt-${c.id}">TEXTO</label><textarea class="inp" id="se-txt-${c.id}" rows="6">${esc(c.textoTxt || '')}</textarea></div>
+      <div class="field"><label for="se-img-${c.id}">IMAGEM</label><textarea class="inp" id="se-img-${c.id}" data-se="imagem" data-i="-1" rows="4">${esc(c.imagemTxt || '')}</textarea></div>
+      <div class="field"><label for="se-txt-${c.id}">TEXTO</label><textarea class="inp" id="se-txt-${c.id}" data-se="texto" data-i="-1" rows="6">${esc(c.textoTxt || '')}</textarea></div>
       ${(c.complementos || []).map((x, i) => `<div class="muted" style="font-size:11.5px;letter-spacing:.08em;border-top:1px dashed var(--line);padding-top:8px">CONTINUAÇÃO ${i + 1} DA CENA</div>
-      <div class="field"><label for="se-img-${c.id}-${i}">IMAGEM</label><textarea class="inp" id="se-img-${c.id}-${i}" rows="3">${esc(x.imagemTxt || '')}</textarea></div>
-      <div class="field"><label for="se-txt-${c.id}-${i}">TEXTO</label><textarea class="inp" id="se-txt-${c.id}-${i}" rows="4">${esc(x.textoTxt || '')}</textarea></div>`).join('')}
-      <div class="row">${c.original ? `<button class="btn sm ghost" data-act="script-restore">Voltar ao original da agência</button>` : ''}<span class="spacer"></span><button class="btn sm" data-act="script-cancel">Cancelar</button><button class="btn sm primary" data-act="script-save">Salvar texto</button></div></div>`;
+      <div class="field"><label for="se-img-${c.id}-${i}">IMAGEM</label><textarea class="inp" id="se-img-${c.id}-${i}" data-se="imagem" data-i="${i}" rows="3">${esc(x.imagemTxt || '')}</textarea></div>
+      <div class="field"><label for="se-txt-${c.id}-${i}">TEXTO</label><textarea class="inp" id="se-txt-${c.id}-${i}" data-se="texto" data-i="${i}" rows="4">${esc(x.textoTxt || '')}</textarea></div>`).join('')}
+      <div class="row"><span class="muted" style="font-size:12.5px">As alterações são salvas automaticamente.</span><span class="spacer"></span>${undoBtn}${c.original ? `<button class="btn sm ghost" data-act="script-restore">Voltar ao original da agência</button>` : ''}<button class="btn sm primary" data-act="script-done">Concluir</button></div></div>`;
   }
   const cmp = (c.complementos || []).map(x => `<div class="cmp"><div class="img">${cleanHtml(x.imagem) || '<span class="muted">—</span>'}</div><div>${cleanHtml(x.texto) || '<span class="muted">—</span>'}</div></div>`).join('');
-  return `<div class="script"><div class="img"><div class="hd row" style="gap:6px">IMAGEM<span class="spacer"></span><button class="iconbtn" data-act="script-edit" aria-label="Editar texto do roteiro" title="Editar texto do roteiro">${IC.edit}</button></div>${cleanHtml(c.imagem) || '<span class="muted">—</span>'}</div><div><div class="hd">TEXTO${c.original ? ' <span class="badge pend">alterado no set</span>' : ''}</div>${cleanHtml(c.texto) || '<span class="muted">—</span>'}</div>${cmp}</div>`;
+  return `${undoN ? `<div class="row" style="justify-content:flex-end">${undoBtn}</div>` : ''}<div class="script"><div class="img"><div class="hd row" style="gap:6px">IMAGEM<span class="spacer"></span><button class="iconbtn" data-act="script-edit" aria-label="Editar texto do roteiro" title="Editar texto do roteiro">${IC.edit}</button></div>${cleanHtml(c.imagem) || '<span class="muted">—</span>'}</div><div><div class="hd">TEXTO${c.original ? ' <span class="badge pend">alterado no set</span>' : ''}</div>${cleanHtml(c.texto) || '<span class="muted">—</span>'}</div>${cmp}</div>`;
+}
+/* ---------- script text: autosave + undo ---------- */
+// scene id -> snapshots taken before each round of changes; kept on this device so a reload does not lose them
+const UNDO = (() => { try { return new Map(JSON.parse(localStorage.getItem('rds-undo') || '[]')); } catch { return new Map(); } })();
+const keepUndo = () => { try { localStorage.setItem('rds-undo', JSON.stringify([...UNDO].slice(-40))); } catch { /* storage full: keep in memory */ } };
+const scriptSnap = c => JSON.parse(JSON.stringify({ imagem: c.imagem, texto: c.texto, imagemTxt: c.imagemTxt || '', textoTxt: c.textoTxt || '', complementos: c.complementos || [], original: c.original || null, stamps: c.stamps }));
+let lastScriptEdit = { id: null, at: 0 };
+function pushUndo(c) { const st = UNDO.get(c.id) || []; st.push(scriptSnap(c)); if (st.length > 15) st.shift(); UNDO.delete(c.id); UNDO.set(c.id, st); keepUndo(); }
+function restoreScript(c, snap) { Object.assign(c, { imagem: snap.imagem, texto: snap.texto, imagemTxt: snap.imagemTxt, textoTxt: snap.textoTxt, complementos: snap.complementos, stamps: snap.stamps }); if (snap.original) c.original = snap.original; else delete c.original; }
+// apply one edited field; keeps the agency original and the "Diálogo alterado" stamp in step
+function applyScriptField(p, t, c, kind, idx, value) {
+  const now = Date.now();
+  if (lastScriptEdit.id !== c.id || now - lastScriptEdit.at > 2500) pushUndo(c); // a pause starts a new undo step
+  lastScriptEdit = { id: c.id, at: now };
+  const target = idx < 0 ? c : c.complementos[idx]; if (!target) return;
+  const val = value.replace(/\s+$/g, '');
+  if (val === (target[kind + 'Txt'] || '')) return;
+  if (!c.original) c.original = { ...scriptSnap(c), em: nowIso() };
+  else if (!c.original.complementos) c.original.complementos = JSON.parse(JSON.stringify(c.complementos || []));
+  target[kind + 'Txt'] = val; target[kind] = textToHtml(val);
+  const o = c.original;
+  const same = o.imagemTxt === c.imagemTxt && o.textoTxt === c.textoTxt && JSON.stringify((o.complementos || c.complementos).map(x => [x.imagemTxt || '', x.textoTxt || ''])) === JSON.stringify(c.complementos.map(x => [x.imagemTxt || '', x.textoTxt || '']));
+  if (same) { delete c.original; c.stamps = c.stamps.filter(k => k !== 'dialogo'); }
+  else { if (!c.stamps.includes('dialogo')) c.stamps.push('dialogo'); touch(c, p, t.v); }
+  save(p);
 }
 const textToHtml = t => String(t || '').split(/\n{2,}/).map(par => par.trim()).filter(Boolean).map(par => `<p>${esc(par).replace(/\n/g, '<br>')}</p>`).join('');
 function nextSubNum(c) { const used = c.subcenas.map(s => parseInt(s.numero.split('.').pop(), 10) || 0); return `${c.numero}.${(used.length ? Math.max(...used) : 0) + 1}`; }
@@ -955,24 +982,16 @@ document.addEventListener('click', async e => {
     case 'ed-del-yes': { const t = tFromEl(b); const u = findUnit(p, t); const id = b.closest('[data-ed]').dataset.ed; u.edNotes = u.edNotes.filter(x => x.id !== id); S.confirm = null; save(p); render(); break; }
     case 'prep-all-ok': applyPrepAll(); break;
     case 'script-edit': { S.editScript = tFromEl(b).c; render(); setTimeout(() => $(`#se-txt-${S.editScript}`)?.focus(), 50); break; }
-    case 'script-cancel': S.editScript = null; render(); break;
-    case 'script-save': case 'script-restore': {
+    case 'script-done': S.editScript = null; render(); toast('Texto salvo.'); break;
+    case 'script-undo': {
+      const t = tFromEl(b); const c = findUnit(p, { v: t.v, c: t.c }); const st = UNDO.get(c.id) || [];
+      const snap = st.pop(); if (!snap) break; if (!st.length) UNDO.delete(c.id); keepUndo();
+      restoreScript(c, snap); lastScriptEdit = { id: null, at: 0 }; save(p); render(); toast('Alteração desfeita.'); break;
+    }
+    case 'script-restore': {
       const t = tFromEl(b); const c = findUnit(p, { v: t.v, c: t.c });
-      const snap = () => ({ imagem: c.imagem, texto: c.texto, imagemTxt: c.imagemTxt || '', textoTxt: c.textoTxt || '', complementos: (c.complementos || []).map(x => ({ ...x })) });
-      const sameAsOriginal = () => { const o = c.original; return o && o.imagemTxt === c.imagemTxt && o.textoTxt === c.textoTxt && JSON.stringify((o.complementos || c.complementos).map(x => [x.imagemTxt || '', x.textoTxt || ''])) === JSON.stringify(c.complementos.map(x => [x.imagemTxt || '', x.textoTxt || ''])); };
-      if (act === 'script-restore') { if (c.original) { Object.assign(c, { imagem: c.original.imagem, texto: c.original.texto, imagemTxt: c.original.imagemTxt, textoTxt: c.original.textoTxt }); if (c.original.complementos) c.complementos = c.original.complementos.map(x => ({ ...x })); delete c.original; c.stamps = c.stamps.filter(k => k !== 'dialogo'); } }
-      else {
-        const val = id => ($(`#${id}`)?.value ?? '').replace(/\s+$/g, '');
-        const edits = [{ o: c, img: val(`se-img-${c.id}`), txt: val(`se-txt-${c.id}`) }, ...(c.complementos || []).map((x, i) => ({ o: x, img: val(`se-img-${c.id}-${i}`), txt: val(`se-txt-${c.id}-${i}`) }))];
-        if (edits.some(e => e.img !== (e.o.imagemTxt || '') || e.txt !== (e.o.textoTxt || ''))) {
-          if (!c.original) c.original = { ...snap(), em: nowIso() };
-          else if (!c.original.complementos) c.original.complementos = (c.complementos || []).map(x => ({ ...x }));
-          for (const e of edits) { if (e.img !== (e.o.imagemTxt || '')) { e.o.imagemTxt = e.img; e.o.imagem = textToHtml(e.img); } if (e.txt !== (e.o.textoTxt || '')) { e.o.textoTxt = e.txt; e.o.texto = textToHtml(e.txt); } }
-          if (sameAsOriginal()) { delete c.original; c.stamps = c.stamps.filter(k => k !== 'dialogo'); }
-          else { if (!c.stamps.includes('dialogo')) c.stamps.push('dialogo'); touch(c, p, t.v); }
-        }
-      }
-      S.editScript = null; save(p); render(); toast(act === 'script-restore' ? 'Texto original restaurado.' : 'Texto do roteiro atualizado. O original fica guardado no relatório.'); break;
+      if (c.original) { pushUndo(c); Object.assign(c, { imagem: c.original.imagem, texto: c.original.texto, imagemTxt: c.original.imagemTxt, textoTxt: c.original.textoTxt }); if (c.original.complementos) c.complementos = c.original.complementos.map(x => ({ ...x })); delete c.original; c.stamps = c.stamps.filter(k => k !== 'dialogo'); }
+      lastScriptEdit = { id: null, at: 0 }; save(p); render(); toast('Texto original restaurado. Toque em Desfazer para voltar.'); break;
     }
     case 'pdf-video': case 'share-video': { const v = V(); await savePdf(`${videoCode(p, v)} – Relatório – ${slug(projName(p))}.pdf`, videoReportPdf(p, v, { hideEmpty: S.hideEmpty }), act === 'share-video'); break; }
     case 'geo': {
@@ -1075,6 +1094,7 @@ document.addEventListener('input', e => {
     save(p); return;
   }
   if (el.dataset.ev) { const d = Dd(); const i = +el.closest('.strip').dataset.i; d.plano[i][el.dataset.ev] = el.dataset.ev === 'min' ? Math.max(0, +el.value || 0) : el.value; save(p); return; }
+  if (el.dataset.se) { const t = tFromEl(el); const c = findUnit(p, { v: t.v, c: t.c }); if (c) applyScriptField(p, t, c, el.dataset.se, +el.dataset.i, el.value); autoGrow(el); return; }
   if (el.dataset.edt) { const t = tFromEl(el); const u = findUnit(p, t); const e2 = (u.edNotes || []).find(x => x.id === el.closest('[data-ed]').dataset.ed); if (e2) { e2.texto = el.value; e2.editadoEm = nowIso(); if (el.value.trim()) touch(u, p, t.v); save(p); } autoGrow(el); return; }
   if (el.dataset.prepcam) { const t = tFromEl(el); const u = findUnit(p, t); u.prep ||= {}; u.prep.planoCam ||= {}; if (!('A' in u.prep.planoCam) && u.prep.plano) u.prep.planoCam.A = u.prep.plano; u.prep.planoCam[el.dataset.prepcam] = el.value; if (el.dataset.prepcam === 'A') u.prep.plano = el.value; save(p); return; }
   if (el.dataset.prep) { const t = tFromEl(el); const u = findUnit(p, t); u.prep ||= {}; u.prep[el.dataset.prep] = el.value; if (el.dataset.prep === 'tempo') delete u.prep.pos; save(p); return; }
