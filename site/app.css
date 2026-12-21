@@ -322,3 +322,9 @@ details.fold.panel>summary{padding:2px 0}
 .edcell{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:6px;align-items:start}
 .edcell .edn{font-size:11.5px;color:var(--info);padding-top:11px;min-width:14px;text-align:right}
 .edcell .iconbtn{margin-top:4px}
+/* script changed on set: the marker is separate from the script text */
+.chg{border-left:3px solid var(--s1);padding:4px 0 4px 10px;margin:2px 0 8px;font-size:13px}
+.chg-tag{display:inline-block;font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--s1);background:var(--s1-bg);border:1px solid var(--s1);border-radius:4px;padding:1px 6px;margin-bottom:4px}
+.chg-new{white-space:pre-wrap;color:var(--ink)}
+.chg-lbl{font-size:10.5px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--muted);margin-top:6px}
+.chg-orig{white-space:pre-wrap;color:var(--muted);font-style:italic}

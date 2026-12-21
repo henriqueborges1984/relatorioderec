@@ -53,7 +53,7 @@ function unitRow(p, t, o, extraFirst = '') {
   return `<tr class="${t.s ? 'rsub' : ''} ${hasMarks(u) ? '' : 'dim'}">${extraFirst}<td class="n"><span class="vtag" style="--vc:${videoColor(p, v)}">${esc(code)}</span>${esc(u.numero)}</td>
     <td>${pill(u.status)}<div>${stampsHtml(u)}</div></td>
     <td class="mono" style="white-space:pre-wrap;overflow-wrap:anywhere">${esc(arquivosText(u)) || '<span class="muted">—</span>'}${camCount(u) > 1 ? `<div class="muted" style="font-family:var(--f-body);font-size:11.5px">${camCount(u)} câmeras</div>` : ''}</td>
-    <td>${t.s && u.descricao ? `<div class="muted">${esc(u.descricao)}</div>` : ''}${(scriptChange(p, t) || []).map(ch => `<div class="chg"><b>${ch.k} alterado no set:</b> <span style="white-space:pre-wrap">${esc(ch.novo)}</span><div class="muted"><s style="white-space:pre-wrap">${esc(ch.orig)}</s></div></div>`).join('')}${edNotes(u).map((e, i, all) => `<div class="ednote"><div class="lbl">Para o editor${all.length > 1 ? ' · ' + (i + 1) : ''}${e.criadaEm ? ' · ' + hhmm(e.criadaEm) : ''}</div>${esc(e.texto)}</div>`).join('')}${notes ? `<ul class="rn">${notes}</ul>` : ''}${meds.length ? `<div class="rthumbs">${meds.map(m => o.media ? o.media(m) : '').join('')}</div>` : ''}${!edNotes(u).length && !notes && !meds.length && !(t.s && u.descricao) && !scriptChange(p, t) ? '<span class="muted">—</span>' : ''}</td></tr>`;
+    <td>${t.s && u.descricao ? `<div class="muted">${esc(u.descricao)}</div>` : ''}${(scriptChange(p, t) || []).map(ch => `<div class="chg"><span class="chg-tag">${ch.k} · alterado no set</span><div class="chg-new">${esc(ch.novo)}</div><div class="chg-lbl">Original da agência</div><div class="chg-orig">${esc(ch.orig)}</div></div>`).join('')}${edNotes(u).map((e, i, all) => `<div class="ednote"><div class="lbl">Para o editor${all.length > 1 ? ' · ' + (i + 1) : ''}${e.criadaEm ? ' · ' + hhmm(e.criadaEm) : ''}</div>${esc(e.texto)}</div>`).join('')}${notes ? `<ul class="rn">${notes}</ul>` : ''}${meds.length ? `<div class="rthumbs">${meds.map(m => o.media ? o.media(m) : '').join('')}</div>` : ''}${!edNotes(u).length && !notes && !meds.length && !(t.s && u.descricao) && !scriptChange(p, t) ? '<span class="muted">—</span>' : ''}</td></tr>`;
 }
 function headHtml(p, d, title) {
   const info = dayInfo(p, d); const eq = equipeSorted(p, info); const pt = planTimes(p, d); const mu = mapsUrl(info);
@@ -259,7 +259,13 @@ const unitPdfCells = (p, t, dId, withDate) => {
   if (camCount(u) > 1) arq.push({ t: `${camCount(u)} câmeras`, s: 7, c: MUTE });
   const notes = [];
   if (t.s && u.descricao) notes.push({ t: u.descricao, f: 'HO', c: MUTE });
-  for (const ch of scriptChange(p, t) || []) { notes.push({ t: `${ch.k} alterado no set: ${ch.novo}`, f: 'HB', s: 8, c: [122, 62, 177] }); notes.push({ t: `Original: ${ch.orig}`, f: 'HO', s: 7.6, c: MUTE }); }
+  for (const ch of scriptChange(p, t) || []) {
+    notes.push({ t: `${ch.k} · ALTERADO NO SET`, f: 'HB', s: 6.6, c: [122, 62, 177], bg: [240, 231, 248], bar: [122, 62, 177] });
+    notes.push({ t: ch.novo, f: 'H', s: 8.4, c: INK });
+    notes.push({ t: 'ORIGINAL DA AGÊNCIA', f: 'HB', s: 6.2, c: MUTE });
+    notes.push({ t: ch.orig, f: 'HO', s: 7.6, c: MUTE });
+    notes.push({ t: '', raw: true });
+  }
   const eds = edNotes(u);
   eds.forEach((e, i) => { const box = { bg: [227, 236, 248], bar: [45, 95, 168] }; if (i) notes.push({ t: '', raw: true, s: 4 }); notes.push({ t: `PARA O EDITOR${eds.length > 1 ? ' · ' + (i + 1) : ''}${e.criadaEm ? ' · ' + hhmm(e.criadaEm) : ''}`, f: 'HB', s: 6.8, c: [45, 95, 168], ...box }); notes.push({ t: e.texto.trim(), f: 'HB', c: [21, 23, 26], ...box }); });
   for (const n of notesOf(u, dId)) notes.push({ t: `${withDate ? fmtDate(ymdOf(n.criadaEm)).slice(0, 5) + ' ' : ''}${hhmm(n.criadaEm)}  ${n.texto || '(áudio sem transcrição)'}`, f: n.texto ? 'H' : 'HO', x: 7, dot: true });
