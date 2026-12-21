@@ -9,6 +9,7 @@ import * as drive from './drive.js';
 import { callSheetHtml, diariaReportHtml, projectReportHtml, callSheetPdf, diariaReportPdf, projectReportPdf, diariaText, mapsUrl, videoReportHtml, videoReportPdf, fmtFormato, downloadUrl, callSheetDocx, diariaReportDocx, projectReportDocx, videoReportDocx, repOpts } from './reports.js';
 import CONFIG from './config.js';
 import { merge3, comparable } from './merge.js';
+import { openPrompter } from './teleprompter.js';
 
 /* ============================== state ============================== */
 const S = {
@@ -168,6 +169,21 @@ function delVideoConfirm(p, v) {
   const marks = units(v).filter(hasMarks).length;
   return `<div class="confirm" style="flex-direction:column;align-items:flex-start;gap:6px"><b>Excluir o roteiro ${esc(videoCode(p, v))} deste projeto?</b><span>${marks || notes || meds ? `Isso apaga também ${[marks && `as marcações de ${marks} cena${marks > 1 ? 's' : ''}`, notes && `${notes} nota${notes > 1 ? 's' : ''} de voz`, meds && `${meds} foto${meds > 1 ? 's/vídeos' : '/vídeo'}`].filter(Boolean).join(', ')} deste aparelho. ` : ''}Arquivos já enviados ao Drive continuam lá.</span><div class="row"><button class="btn sm danger" data-act="del-video-yes" data-v="${v.id}">Excluir roteiro</button><button class="btn sm" data-act="confirm-no">Cancelar</button></div></div>`;
 }
+/* ---------- teleprompter ---------- */
+function prompterBlock(p, t, withCode) {
+  const v = findVideo(p, t.v); const c = v && v.cenas.find(x => x.id === t.c); if (!c) return null;
+  const u = t.s ? c.subcenas.find(x => x.id === t.s) : c; if (!u) return null;
+  const text = t.s ? (u.textoSub || '') : [c.textoTxt || '', ...(c.complementos || []).map(x => x.textoTxt || '')].filter(x => x.trim()).join('\n\n');
+  return { t, label: `${withCode ? videoCode(p, v) + ' · ' : ''}CENA ${u.numero}`, text };
+}
+function startPrompter(p, ts, title, startT) {
+  const multi = new Set(ts.map(t => t.v)).size > 1;
+  const all = ts.map(t => prompterBlock(p, t, multi)).filter(Boolean);
+  const withText = all.filter(b => b.text.trim());
+  if (!withText.length) return toast('Nenhuma cena com texto no bloco TEXTO.');
+  const start = startT ? Math.max(0, withText.findIndex(b => sameT(b.t, startT))) : 0;
+  openPrompter(withText, { title, start });
+}
 function dateGroups(p) {
   const m = new Map();
   for (const v of p.videos) { const k = v.ficha?.data || ''; if (!m.has(k)) m.set(k, []); m.get(k).push(v); }
@@ -194,7 +210,7 @@ function funcaoSelect(p, val, attrs, cls = '') {
 /* ---------- video ---------- */
 function renderVideo() {
   const p = P(), v = V(); if (!p || !v) return go(p ? 'p-' + p.id : 'inicio');
-  setTop(`${videoCode(p, v)} · ${projName(p)}`, `<button class="btn sm" data-act="go" data-h="rv-${p.id}-${v.id}">${IC.report}<span>Relatório</span></button><button class="btn sm" data-act="go" data-h="p-${p.id}">${IC.back}<span>Projeto</span></button>`);
+  setTop(`${videoCode(p, v)} · ${projName(p)}`, `<button class="btn sm" data-act="prompter" title="Teleprompter com o texto do roteiro">${IC.play}<span>Teleprompter</span></button><button class="btn sm" data-act="go" data-h="rv-${p.id}-${v.id}">${IC.report}<span>Relatório</span></button><button class="btn sm" data-act="go" data-h="p-${p.id}">${IC.back}<span>Projeto</span></button>`);
   const cb = v.cab;
   const list = v.cenas.filter(c => sceneFilter(c));
   app().innerHTML = `<section class="stack">
@@ -393,7 +409,7 @@ function notesList(notas, t) {
 /* ---------- day (plan of all videos recorded on the same date) ---------- */
 function renderDiaria() {
   const p = P(), d = Dd(); if (!p || !d) return go(p ? 'p-' + p.id : 'inicio');
-  setTop(`Plano do dia · ${fmtDate(d.data)}`, `<button class="btn sm" data-act="go" data-h="p-${p.id}">${IC.back}<span>Projeto</span></button>`);
+  setTop(`Plano do dia · ${fmtDate(d.data)}`, `<button class="btn sm" data-act="prompter-day" title="Teleprompter com os textos na ordem do plano">${IC.play}<span>Teleprompter</span></button><button class="btn sm" data-act="go" data-h="p-${p.id}">${IC.back}<span>Projeto</span></button>`);
   if (!['plano', 'set', 'relatorio'].includes(S.dtab)) S.dtab = 'plano';
   const tabs = [['plano', 'Plano'], ['set', 'Set'], ['relatorio', 'Relatório do dia']];
   let body = '';
@@ -989,6 +1005,8 @@ document.addEventListener('click', async e => {
     case 'ask': S.confirm = b.dataset.c; render(); break;
     case 'confirm-no': S.confirm = null; render(); break;
     case 'del-project-yes': { S.projetos = S.projetos.filter(x => x.id !== p.id); await store.delProject(p.id); go(''); toast('Projeto excluído deste aparelho.'); break; }
+    case 'prompter': { const v = V(); const ts = v.cenas.flatMap(c => [{ v: v.id, c: c.id, s: null }, ...c.subcenas.map(x => ({ v: v.id, c: c.id, s: x.id }))]); startPrompter(p, ts, `${videoCode(p, v)} · ${videoName(v)}`, S.active?.v === v.id ? S.active : null); break; }
+    case 'prompter-day': { const d = Dd(); startPrompter(p, d.plano.filter(i => i.k === 'cena').map(i => ({ v: i.v, c: i.c, s: i.s || null })), `Plano do dia · ${fmtDate(d.data)}`); break; }
     case 'del-video-yes': {
       const vid = b.dataset.v || S.vId; const v = findVideo(p, vid); if (!v) break;
       for (const n of [...v.notas, ...units(v).flatMap(u => u.notas)]) if (n.audioId) store.delBlob(n.audioId);
