@@ -1,6 +1,7 @@
 // Reports: on-screen HTML and PDF (call sheet, diária report, project report)
 import { esc, fmtDate, weekday, hhmm, ymdOf, durTxt, STATUS_L, STAMP_L, TIPO_L, EVENTO_L, FUNCOES, ORIENTACOES } from './util.js';
 import { MiniPdf, wrapText, textW, dataUrlToBytes } from './minipdf.js';
+import { DocxWriter, BODY_W } from './docxout.js';
 import { projName, videoName, videoCode, videoColor, findUnit, findVideo, hasMarks, unitExcerpt, planTimes, diariaLabel, unitsDoneIn, sameT, units, counts, allPessoasFuncoes, dayInfo, arquivosText, formatoOf, camCount, planoText, edNotes } from './model.js';
 
 const ORDER = FUNCOES.flatMap(g => g[1]);
@@ -238,6 +239,7 @@ function pdfInfoBlock(D, p, info, extra = [], formato) {
   if (mu) D.para('Abrir local no mapa', 'H', 8.5, [45, 95, 168], 12, D.M, 200, mu);
   if (info.obs) { D.y += 6; D.setNote(info.obs); }
   const eq = equipeSorted(p, info);
+  if (D.word) { D.infoBlock(eq, info.equipamentos || []); return; }
   if (eq.length) {
     D.y += 6; D.P.text(D.M, D.y + 7, 'EQUIPE', { font: 'HB', size: 6.8, color: MUTE }); D.y += 12;
     const colW = (D.W - 2 * D.M) / 3; let i = 0; const rowsN = Math.ceil(eq.length / 3);
@@ -270,7 +272,7 @@ const unitPdfCells = (p, t, dId, withDate) => {
 const mediaThumbs = (p, list) => list.filter(m => m.thumb).map(m => { const l = m.c ? tLabel(p, m) : null; const v = findVideo(p, m.v); return { thumb: m.thumb, w: m.tw || 320, h: m.th || 240, badge: m.tipo === 'video' ? 'VÍDEO' : '', cap: [l ? `${l.code} cena ${l.num}` : (v ? videoCode(p, v) : 'Diária'), hhmm(m.criadaEm), m.legenda].filter(Boolean).join(' · '), link: downloadUrl(m) }; });
 
 export function callSheetPdf(p, d) {
-  const D = new Doc(`${projName(p)} · Ordem do dia · ${fmtDate(d.data)}`);
+  const D = new DocCtor(`${projName(p)} · Ordem do dia · ${fmtDate(d.data)}`);
   pdfHeader(D, p, d, 'Ordem do dia');
   const pt = planTimes(p, d);
   const vids = [...new Set(d.plano.filter(i => i.k === 'cena').map(i => i.v))].map(id => findVideo(p, id)).filter(Boolean);
@@ -289,7 +291,7 @@ export function callSheetPdf(p, d) {
   return D.finish(`Ordem do dia ${fmtDate(d.data)} – ${projName(p)}`);
 }
 export function diariaReportPdf(p, d) {
-  const D = new Doc(`${projName(p)} · Relatório · ${fmtDate(d.data)}`);
+  const D = new DocCtor(`${projName(p)} · Relatório · ${fmtDate(d.data)}`);
   pdfHeader(D, p, d, 'Relatório de gravação');
   const { rows: prs, done, planned, nao } = planRows(p, d);
   D.section('Plano × realizado', `${planned.length - nao.length}/${planned.length} do plano gravadas${done.length ? ' · ' + done.length + ' fora do plano' : ''}`);
@@ -307,7 +309,7 @@ export function diariaReportPdf(p, d) {
   return D.finish(`Relatório ${fmtDate(d.data)} – ${projName(p)}`);
 }
 export function projectReportPdf(p, o = {}) {
-  const D = new Doc(`${projName(p)} · Relatório do projeto`);
+  const D = new DocCtor(`${projName(p)} · Relatório do projeto`);
   D.eyebrow('RELATÓRIO DO PROJETO');
   D.para(projName(p), 'HB', 19, INK, 22);
   D.para([p.agencia && 'Agência/cliente: ' + p.agencia, `Vídeos: ${p.videos.length}`, `Diárias: ${p.diarias.length}`, `Gerado em ${new Date().toLocaleString('pt-BR')}`].filter(Boolean).join('   ·   '), 'H', 9.3, MUTE, 12.5);
@@ -358,7 +360,7 @@ export function videoReportHtml(p, v, o = {}) {
   </section></article>`;
 }
 export function videoReportPdf(p, v, o = {}) {
-  const D = new Doc(`${projName(p)} · ${videoCode(p, v)} · Relatório do vídeo`);
+  const D = new DocCtor(`${projName(p)} · ${videoCode(p, v)} · Relatório do vídeo`);
   D.eyebrow(`RELATÓRIO DO VÍDEO${v.ficha?.data ? `  ·  ${weekday(v.ficha.data).toUpperCase()} ${fmtDate(v.ficha.data)}` : ''}`);
   D.para(videoName(v), 'HB', 17, INK, 20);
   D.para([projName(p), videoCode(p, v), v.cab.versao, v.cab.duracao && 'Duração ' + v.cab.duracao].filter(Boolean).join('   ·   '), 'H', 9.3, MUTE, 12.5);
@@ -374,6 +376,72 @@ export function videoReportPdf(p, v, o = {}) {
   if (meds.length) { D.section('Fotos e vídeos', `${meds.length} ${meds.length === 1 ? 'item' : 'itens'}`); D.thumbs(meds); }
   return D.finish(`Relatório ${videoCode(p, v)} – ${projName(p)}`);
 }
+
+/* ------------------------------ Word (.docx) ------------------------------ */
+// Same report builders as the PDF, drawn by an adapter that writes Word paragraphs and tables.
+let DocCtor = null;
+class WordDoc {
+  constructor(footer) { this.word = true; this.w = new DocxWriter(footer); this.M = 36; this.W = 595.28; this.y = 0; this.BOTTOM = 1e9; this.line = null;
+    const self = this;
+    this.P = { text(xp, y, str, o = {}) { const run = { t: str, b: /B$/.test(o.font || '') && o.font !== 'C' || o.font === 'HB', i: o.font === 'HO', font: /^C/.test(o.font || '') ? 'Courier New' : undefined, s: o.size || 9, color: (o.color && o.color.every(v => v > 240)) ? INK : o.color, link: o.link }; if (self.line && self.line.y === y) self.line.runs.push(run); else { self.flush(); self.line = { y, runs: [run] }; } }, rect() {}, circle() {}, line() {}, link() {}, image() {} };
+  }
+  flush() { if (!this.line) return; const runs = []; this.line.runs.forEach((r, i) => { if (i) runs.push({ t: '    ' }); runs.push(r.link ? { raw: this.w.link(r.link, r) } : r); }); this.w.add(this.w.p(runs, { after: 40 })); this.line = null; }
+  need() {} page() {}
+  r(str, f, size, color) { return { t: str, b: f === 'HB' || f === 'CB', i: f === 'HO', font: f === 'C' || f === 'CB' ? 'Courier New' : undefined, s: size, color }; }
+  para(str, f, size, color, lh, xp, maxW, link) { this.flush(); const run = this.r(str, f, size, color); this.w.add(this.w.p([link ? { raw: this.w.link(link, run) } : run], { after: size > 14 ? 60 : 50 })); }
+  eyebrow(str) { this.flush(); this.w.add(this.w.p([{ t: '● ', color: RED, s: 8 }, { t: str, b: true, s: 8.5, color: MUTE }], { after: 80 })); }
+  rule() { this.flush(); this.w.add(this.w.p([''], { border: { bottom: 12 }, after: 120 })); }
+  section(title, right) { this.flush(); this.w.add(this.w.p([{ t: title }, ...(right ? [{ t: '    ' + right, b: false, s: 8.5, color: MUTE, font: 'Courier New' }] : [])], { style: 'Heading2' })); }
+  setNote(text) { this.flush(); const box = { shade: [251, 235, 210], border: { left: 24, color: [163, 95, 0] }, indent: 120, indentRight: 120 }; this.w.add(this.w.p([{ t: 'OBSERVAÇÕES ESCRITAS NO SET', b: true, s: 7.5, color: [163, 95, 0] }], { ...box, before: 80, after: 0 }), this.w.p([{ t: text, s: 9.5 }], { ...box, after: 120 })); }
+  infoBlock(eq, equip) {
+    this.flush();
+    if (eq.length) {
+      this.w.add(this.w.p([{ t: 'EQUIPE', b: true, s: 7, color: MUTE }], { before: 100, after: 40 }));
+      const rows = []; for (let i = 0; i < eq.length; i += 3) rows.push({ cells: [0, 1, 2].map(k => { const e = eq[i + k]; return { ps: e ? [this.w.p([{ t: e.funcao || '—', s: 7, color: MUTE }], { after: 0 }), this.w.p([{ t: e.pessoa.nome, b: true, s: 9 }], { after: 0 })] : [] }; }) });
+      const third = Math.floor(BODY_W / 3); this.w.add(this.w.table([third, third, BODY_W - 2 * third], rows, { box: null }));
+    }
+    if (equip.length) { this.w.add(this.w.p([{ t: 'EQUIPAMENTOS', b: true, s: 7, color: MUTE }], { before: 100, after: 40 }), this.w.p([{ t: equip.map(e => `${e.qtd > 1 ? e.qtd + '× ' : ''}${e.item}${e.cat ? ' (' + e.cat + ')' : ''}`).join('  ·  '), s: 9 }])); }
+  }
+  cellParas(items) {
+    const ps = [];
+    for (const it of items) {
+      if (it.thumbs) {
+        const imgs = []; it.thumbs.forEach((m, i) => { try { const h = 52, w = Math.round(h * (m.tw || 4) / (m.th || 3)); if (i) imgs.push({ t: '  ' }); imgs.push(this.w.image(dataUrlToBytes(m.thumb), w, h, downloadUrl(m) || undefined)); } catch {} });
+        ps.push(this.w.p(imgs, { before: 60, after: 0 }));
+        ps.push(this.w.p([{ t: it.thumbs.map(m => [hhmm(m.criadaEm), m.legenda].filter(Boolean).join(' · ')).join('   |   '), s: 7, color: MUTE }], { after: 40 }));
+        continue;
+      }
+      if (it.raw && !it.tag) continue;
+      if (it.tag) { ps.push(this.w.p([{ t: it.tag + ' ', b: true, s: 7, color: it.tagColor }, { t: it.t, b: true, s: 11 }], { after: 0 })); continue; }
+      const run = this.r((it.dot ? '• ' : '') + (it.t ?? ''), it.f || 'H', it.s || 8.6, it.c);
+      ps.push(this.w.p([run], it.bg ? { shade: it.bg, border: { left: 18, color: it.bar || it.c }, indent: 80, after: 0 } : { after: 30 }));
+    }
+    return ps;
+  }
+  table(cols, rows) {
+    this.flush();
+    const total = cols.reduce((a, c) => a + c.w, 0); const widths = cols.map(c => Math.round(c.w / total * BODY_W)); widths[widths.length - 1] += BODY_W - widths.reduce((a, b) => a + b, 0);
+    const trs = [{ header: true, cells: cols.map(c => ({ ps: [this.w.p([{ t: c.t, b: true, s: 7, color: MUTE }], { after: 0 })] })) }];
+    for (const r of rows) {
+      if (r.span) { trs.push({ shade: r.fill, cells: [{ span: cols.length, ps: [this.w.p([...(r.lead ? [{ t: r.lead + '    ', font: 'Courier New', s: 8.5, color: MUTE }] : []), { t: r.span, b: true, s: 9 }, ...(r.tail ? [{ t: '    ' + r.tail, font: 'Courier New', s: 8.5, color: MUTE }] : [])], { after: 0 })] }] }); continue; }
+      trs.push({ cells: r.cells.map(items => ({ ps: this.cellParas(items) })) });
+    }
+    this.w.add(this.w.table(widths, trs));
+  }
+  thumbs(items) {
+    this.flush();
+    const q = Math.floor(BODY_W / 4); const rows = [];
+    for (let i = 0; i < items.length; i += 4) rows.push({ cells: [0, 1, 2, 3].map(k => { const it = items[i + k]; if (!it) return { ps: [] }; let img = null; try { const h = 70, w = Math.min(110, Math.round(h * it.w / it.h)); img = this.w.image(dataUrlToBytes(it.thumb), w, Math.round(w * it.h / it.w), it.link || undefined); } catch {} return { ps: [this.w.p(img ? [img] : [''], { after: 20 }), this.w.p([{ t: (it.badge ? it.badge + ' · ' : '') + it.cap, s: 7, color: MUTE }], { after: 0 })] }; }) });
+    this.w.add(this.w.table([q, q, q, BODY_W - 3 * q], rows));
+  }
+  finish(title) { this.flush(); return this.w.output(title); }
+}
+DocCtor = Doc;
+const asWord = fn => (...a) => { const prev = DocCtor; DocCtor = WordDoc; try { return fn(...a); } finally { DocCtor = prev; } };
+export const callSheetDocx = asWord(callSheetPdf);
+export const diariaReportDocx = asWord(diariaReportPdf);
+export const projectReportDocx = asWord(projectReportPdf);
+export const videoReportDocx = asWord(videoReportPdf);
 
 /* ------------------------------ text ------------------------------ */
 export function diariaText(p, d) {
