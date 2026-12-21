@@ -404,7 +404,7 @@ function renderProjectReport() {
   const media = m => m.thumb ? `<a ${m.driveLink ? `href="${esc(downloadUrl(m))}" target="_blank" rel="noopener" title="Baixar do Drive"` : `href="#" data-act="media-view" data-m="${m.id}"`}><img src="${m.thumb}" alt="">${m.driveId ? '<span class="dl">⬇ Baixar</span>' : ''}${fmtDate(ymdOf(m.criadaEm)).slice(0, 5)} ${hhmm(m.criadaEm)}</a>` : '';
   app().innerHTML = `<section class="stack">
     <div class="row"><button class="btn primary" data-act="pdf-proj">${IC.down}Baixar PDF</button><button class="btn" data-act="docx-proj">${IC.doc}Word (.docx)</button>${navigator.canShare ? `<button class="btn" data-act="share-proj">${IC.share}Enviar PDF</button>` : ''}${drive.driveConfigured() ? `<button class="btn" data-act="sync">${IC.drive}Salvar no Drive</button>` : ''}</div>
-    <div class="row" style="gap:6px 18px"><div class="row" style="gap:6px 18px"><label class="row" style="gap:8px;font-size:14px"><input type="checkbox" id="hideEmpty" ${S.hideEmpty ? 'checked' : ''}> Ocultar cenas sem marcação</label>${incOrigToggle()}</div>${incOrigToggle()}</div>
+    <div class="row" style="gap:6px 18px"><label class="row" style="gap:8px;font-size:14px"><input type="checkbox" id="hideEmpty" ${S.hideEmpty ? 'checked' : ''}> Ocultar cenas sem marcação</label>${incOrigToggle()}</div>
     ${projectReportHtml(p, { hideEmpty: S.hideEmpty, media, audio: n => n.audioId ? ` <button class="btn sm ghost" data-act="play" data-a="${n.audioId}">${IC.play}ouvir</button>` : '' })}
   </section>`;
 }
@@ -417,7 +417,7 @@ function renderVideoReport() {
   const media = m => m.thumb ? `<a ${m.driveLink ? `href="${esc(downloadUrl(m))}" target="_blank" rel="noopener" title="Baixar do Drive"` : `href="#" data-act="media-view" data-m="${m.id}"`}><img src="${m.thumb}" alt="">${m.driveId ? '<span class="dl">⬇ Baixar</span>' : ''}${hhmm(m.criadaEm)}${m.legenda ? ' · ' + esc(m.legenda) : ''}</a>` : '';
   app().innerHTML = `<section class="stack">
     <div class="row"><button class="btn primary" data-act="pdf-video">${IC.down}Baixar PDF</button><button class="btn" data-act="docx-video">${IC.doc}Word (.docx)</button>${navigator.canShare ? `<button class="btn" data-act="share-video">${IC.share}Enviar PDF</button>` : ''}${drive.driveConfigured() ? `<button class="btn" data-act="sync">${IC.drive}Salvar no Drive</button>` : ''}</div>
-    <div class="row" style="gap:6px 18px"><div class="row" style="gap:6px 18px"><label class="row" style="gap:8px;font-size:14px"><input type="checkbox" id="hideEmpty" ${S.hideEmpty ? 'checked' : ''}> Ocultar cenas sem marcação</label>${incOrigToggle()}</div>${incOrigToggle()}</div>
+    <div class="row" style="gap:6px 18px"><label class="row" style="gap:8px;font-size:14px"><input type="checkbox" id="hideEmpty" ${S.hideEmpty ? 'checked' : ''}> Ocultar cenas sem marcação</label>${incOrigToggle()}</div>
     ${videoReportHtml(p, v, { hideEmpty: S.hideEmpty, media, audio: n => n.audioId ? ` <button class="btn sm ghost" data-act="play" data-a="${n.audioId}">${IC.play}ouvir</button>` : '' })}
   </section>`;
 }
